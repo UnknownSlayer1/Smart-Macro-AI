@@ -1,0 +1,7 @@
+{
+  "name": "Smart Macro AI",
+  "description": "A comprehensive nutrition tracking application inspired by Cronometer, featuring detailed macro tracking, diary management, and AI-powered nutritional analysis and ratings.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
