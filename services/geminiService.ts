@@ -23,6 +23,60 @@ const getClient = () => {
 const USDA_API_KEY = import.meta.env.VITE_USDA_API_KEY;
 const USDA_API_URL = 'https://api.nal.usda.gov/fdc/v1/foods/search';
 
+// Track user's logged items for personalized ranking
+const getLoggedFdcIds = (): Set<string> => {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+        return new Set();
+    }
+    try {
+        const stored = localStorage.getItem('nutritrack_logged_fdc');
+        return stored ? new Set(JSON.parse(stored)) : new Set();
+    } catch {
+        return new Set();
+    }
+};
+
+export const saveLoggedFdcId = (fdcId: string) => {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+        return;
+    }
+    try {
+        const logged = getLoggedFdcIds();
+        logged.add(fdcId);
+        // Keep only last 50 to avoid bloat
+        const arr = Array.from(logged).slice(-50);
+        localStorage.setItem('nutritrack_logged_fdc', JSON.stringify(arr));
+    } catch { }
+};
+
+// Cache recently logged foods for instant re-lookup
+const getFoodCache = (): Map<string, FoodItem> => {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+        return new Map();
+    }
+    try {
+        const stored = localStorage.getItem('nutritrack_food_cache');
+        if (!stored) return new Map();
+        const arr = JSON.parse(stored) as [string, FoodItem][];
+        return new Map(arr);
+    } catch {
+        return new Map();
+    }
+};
+
+export const saveFoodToCache = (food: FoodItem) => {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
+        return;
+    }
+    try {
+        const cache = getFoodCache();
+        cache.set(food.id, food);
+        // Keep only last 100 foods to avoid bloat
+        const arr = Array.from(cache.entries()).slice(-100);
+        localStorage.setItem('nutritrack_food_cache', JSON.stringify(arr));
+    } catch { }
+};
+
 // Cache USDA detail lookups to avoid repeated network hits
 const detailCache = new Map<number, USDAFood | null>();
 
@@ -67,7 +121,15 @@ const scoreFood = (f: USDAFood, query: string) => {
     const prefix = desc.startsWith(q) ? 1.5 : 0;
     const contains = desc.includes(q) ? 0.5 : 0;
 
-    return rank + exact + prefix + contains;
+    // Boost whole foods when query is "egg" (or similar)
+    let wholeBoost = 0;
+    if (q.includes('egg') && desc.includes('whole')) wholeBoost = 1;
+
+    // Boost previously logged items
+    const logged = getLoggedFdcIds();
+    const userBoost = logged.has(f.fdcId.toString()) ? 3 : 0;
+
+    return rank + exact + prefix + contains + wholeBoost + userBoost;
 };
 
 interface USDAFood {
@@ -308,9 +370,16 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         });
     }
 
+    // For branded items without a clear brand owner, append "(Branded)" to name for clarity
+    let displayName = item.description;
+    const isBrandedNoBrand = dataTypeLower === 'branded' && (!item.brandOwner || String(item.brandOwner || '').trim() === '');
+    if (isBrandedNoBrand) {
+        displayName = `${item.description} (Branded)`;
+    }
+
     return {
         id: `usda-${item.fdcId}`,
-        name: item.description,
+        name: displayName,
         calories: Math.round(calories),
         protein: parseFloat(protein.toFixed(1)),
         carbs: parseFloat(carbs.toFixed(1)),
@@ -329,6 +398,20 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
  * MODULE: USDA Database Emulator
  */
 export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => {
+    // 1. Check local cache first for instant results
+    const cache = getFoodCache();
+    const q = query.toLowerCase();
+    const cachedMatches = Array.from(cache.values())
+        .filter(f => f.name.toLowerCase().includes(q))
+        .sort((a, b) => {
+            // Prioritize logged items
+            const aLogged = getLoggedFdcIds().has(a.fdcId || '');
+            const bLogged = getLoggedFdcIds().has(b.fdcId || '');
+            if (aLogged && !bLogged) return -1;
+            if (!aLogged && bLogged) return 1;
+            return 0;
+        });
+
     const fetchUSDA = async (dataTypes: string) => {
         const response = await fetch(
             `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=25&dataType=${dataTypes}&requireAllWords=true`
@@ -350,27 +433,36 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
 
     if (USDA_API_KEY) {
         try {
-            // 1) Try only Foundation/SR/Survey first to avoid branded candy "eggs"
-            const primary = await fetchUSDA('Foundation,SR Legacy,Survey');
-            if (primary && primary.length) {
-                const hydrated = await hydrateWithDetails(primary);
-                const sorted = hydrated.slice().sort((a, b) => scoreFood(b, query) - scoreFood(a, query));
-                return sorted.map(mapUSDAResponseToFoodItem);
-            }
+            // Fetch both Foundation/SR/Survey AND Branded in parallel, then merge and sort
+            const [primary, branded] = await Promise.all([
+                fetchUSDA('Foundation,SR Legacy,Survey'),
+                fetchUSDA('Branded')
+            ]);
 
-            // 2) Fallback to Branded only if nothing else found
-            const branded = await fetchUSDA('Branded');
-            if (branded && branded.length) {
-                const hydrated = await hydrateWithDetails(branded);
-                const sorted = hydrated.slice().sort((a, b) => scoreFood(b, query) - scoreFood(a, query));
-                return sorted.map(mapUSDAResponseToFoodItem);
+            const combined = [
+                ...(primary || []),
+                ...(branded || [])
+            ];
+
+            if (combined.length) {
+                // Sort by score (Foundation/SR/Survey rank higher) before hydrating
+                const sorted = combined.sort((a, b) => scoreFood(b, query) - scoreFood(a, query));
+                const hydrated = await hydrateWithDetails(sorted);
+                const usdaResults = hydrated.map(mapUSDAResponseToFoodItem);
+
+                // Merge: cached results first (already logged), then USDA
+                const seenIds = new Set(cachedMatches.map(f => f.id));
+                const newUSDA = usdaResults.filter(f => !seenIds.has(f.id));
+
+                return [...cachedMatches, ...newUSDA];
             }
         } catch (err) {
             console.error("USDA API error:", err);
         }
     }
 
-    return [];
+    // Fallback to cached only if USDA fails
+    return cachedMatches;
 };
 
 export const analyzeFoodImage = async (base64Image: string): Promise<FoodItem | null> => {

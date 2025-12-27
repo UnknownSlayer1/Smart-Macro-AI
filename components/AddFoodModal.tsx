@@ -2,7 +2,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { MOCK_FOOD_DB } from '../constants';
 import { FoodItem, MealType, DailyTargets, DiaryEntry } from '../types';
-import { searchFoodDatabase } from '../services/geminiService';
+import { searchFoodDatabase, saveLoggedFdcId, saveFoodToCache } from '../services/geminiService';
 import MicronutrientsModal from './MicronutrientsModal';
 import { useCameraScanner } from '../hooks/useCameraScanner';
 
@@ -282,18 +282,20 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
 
   const handleConfirmAdd = () => {
     if (scaledFood && numericAmount > 0) {
-      if (initialEntry && onUpdate) {
-        onUpdate({
-          ...scaledFood,
-          meal: targetMeal,
-          instanceId: initialEntry.instanceId
-        });
-      } else {
-        onAdd(scaledFood, targetMeal);
-        // Recents disabled: do not persist recent items
+      // Track logged FDC ID for personalized ranking
+      if (selectedFood?.fdcId) {
+        saveLoggedFdcId(selectedFood.fdcId);
       }
-      onClose();
+
+      // Cache the food item for instant re-lookup
+      if (selectedFood) {
+        saveFoodToCache(selectedFood);
+      }
+
+      onAdd(scaledFood, targetMeal);
+      // Recents disabled: do not persist recent items
     }
+    onClose();
   };
 
   const renderSourceBadge = (source?: string) => {
