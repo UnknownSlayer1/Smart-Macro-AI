@@ -23,16 +23,70 @@ const getClient = () => {
 const USDA_API_KEY = import.meta.env.VITE_USDA_API_KEY;
 const USDA_API_URL = 'https://api.nal.usda.gov/fdc/v1/foods/search';
 
+// Cache USDA detail lookups to avoid repeated network hits
+const detailCache = new Map<number, USDAFood | null>();
+
+// Fetch full food detail (with portions) for a given FDC ID
+const fetchFoodDetail = async (fdcId: number): Promise<USDAFood | null> => {
+    if (detailCache.has(fdcId)) {
+        return detailCache.get(fdcId) ?? null;
+    }
+
+    if (!USDA_API_KEY) return null;
+    try {
+        const base = USDA_API_URL.replace('/foods/search', '');
+        const resp = await fetch(`${base}/${fdcId}?api_key=${USDA_API_KEY}`);
+        if (!resp.ok) {
+            detailCache.set(fdcId, null);
+            return null;
+        }
+        const data = await resp.json();
+        detailCache.set(fdcId, data);
+        return data;
+    } catch {
+        detailCache.set(fdcId, null);
+        return null;
+    }
+};
+
+// Prefer Foundation/SR over Branded when multiple matches are returned
+const dataTypeRank: Record<string, number> = {
+    foundation: 3,
+    'sr legacy': 2,
+    survey: 1.5,
+    branded: 1,
+};
+
+const scoreFood = (f: USDAFood, query: string) => {
+    const dt = (f.dataType || '').toLowerCase();
+    const rank = dataTypeRank[dt] ?? 0;
+    const desc = (f.description || '').toLowerCase();
+    const q = query.toLowerCase();
+
+    const exact = desc === q ? 2 : 0;
+    const prefix = desc.startsWith(q) ? 1.5 : 0;
+    const contains = desc.includes(q) ? 0.5 : 0;
+
+    return rank + exact + prefix + contains;
+};
+
 interface USDAFood {
     fdcId: number;
     description: string;
     brandOwner?: string;
     dataType: string;
     foodNutrients: {
-        nutrientId: number;
+        nutrientId?: number;
+        nutrientNumber?: string | number;
         nutrientName: string;
-        value: number;
+        amount?: number | string;
+        value?: number | string;
         unitName: string;
+        nutrient?: {
+            id?: number;
+            number?: string;
+            nutrientNumber?: string | number;
+        };
     }[];
     // Fields for Branded Foods
     servingSize?: number;
@@ -48,17 +102,69 @@ interface USDAFood {
 }
 
 const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
-    // Nutrient IDs: Protein(1003), Fat(1004), Carbs(1005), Energy(1008)
-    const getNutrientValue = (id: number) => item.foodNutrients.find(n => n.nutrientId === id)?.value || 0;
+    // Nutrient IDs: Protein(1003), Fat(1004), Carbs(1005), Energy(1008/kcal, 2046/kJ)
+    // USDA detail can provide nutrientNumber as string and/or nested under nutrient.
+    const getNutrientValue = (id: number) => {
+        for (const n of item.foodNutrients) {
+            const rawVal = (n as any).amount ?? (n as any).value;
+            const val = typeof rawVal === 'string' ? parseFloat(rawVal) : Number(rawVal) || 0;
+
+            const nid =
+                (n as any).nutrientId ??
+                (n as any).nutrient?.id ??
+                (n as any).nutrient?.nutrientId;
+            if (nid === id) return val;
+
+            const nnum =
+                (n as any).nutrientNumber ??
+                (n as any).nutrient?.number ??
+                (n as any).nutrient?.nutrientNumber;
+            if (nnum !== undefined && Number(nnum) === id) return val;
+        }
+        return 0;
+    };
+
+    // Pick the most descriptive portion: size (jumbo/large/medium/small), then diameter, then description, then non-gram modifiers
+    const pickPortion = (portions?: USDAFood['foodPortions']) => {
+        if (!portions || portions.length === 0) return undefined;
+
+        const hasAny = (p: USDAFood['foodPortions'][number], sizes: string[]) =>
+            !!p.portionDescription && sizes.some(s => p.portionDescription!.toLowerCase().includes(s));
+
+        const sizePriority = [
+            ['jumbo', 'extra large'],
+            ['large'],
+            ['medium'],
+            ['small', 'extra small']
+        ];
+
+        for (const group of sizePriority) {
+            const hit = portions.find(p => hasAny(p, group));
+            if (hit) return hit;
+        }
+
+        // Diameter-based (e.g., apples)
+        const diameter = portions.find(p => p.portionDescription?.match(/(cm|inch|in|\")/i));
+        if (diameter) return diameter;
+
+        const withDesc = portions.find(p => p.portionDescription);
+        if (withDesc) return withDesc;
+
+        const nonGram = portions.find(p => p.modifier && !['g', 'gm', 'gram', 'grams'].includes(p.modifier.toLowerCase()));
+        if (nonGram) return nonGram;
+
+        return portions[0];
+    };
 
     // Determine Serving Size and Weight
-    let servingSize = '100g';
-    let servingWeight = 100; // Default base is 100g
-    let ratio = 1;
+    let servingSize = '1 serving';
+    let servingWeight: number | undefined = undefined;
+    let ratio = 1; // how much to scale per-source values to the display serving
 
-    const isPer100g = item.dataType === 'Foundation' || item.dataType === 'SR Legacy';
+    const dataTypeLower = item.dataType ? item.dataType.toLowerCase() : '';
+    const isPer100g = dataTypeLower === 'foundation' || dataTypeLower === 'sr legacy' || dataTypeLower.includes('survey');
 
-    if (item.dataType === 'Branded') {
+    if (dataTypeLower === 'branded') {
         const unit = item.servingSizeUnit ? item.servingSizeUnit.toLowerCase() : '';
         const size = item.servingSize || 0;
         let calculatedWeight = 0;
@@ -85,12 +191,21 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
             }
         }
 
+        // If still unknown, try foodPortions (USDA-provided) to derive weight/label
+        if (calculatedWeight === 0 && item.foodPortions && item.foodPortions.length > 0) {
+            const portion = pickPortion(item.foodPortions);
+            if (portion) {
+                calculatedWeight = portion.gramWeight;
+                if (!item.householdServingFullText && !item.servingSizeUnit) {
+                    servingSize = portion.portionDescription
+                        || (portion.modifier ? `${portion.amount || 1} ${portion.modifier}` : `${Math.round(portion.gramWeight)} g`);
+                }
+            }
+        }
+
         if (calculatedWeight > 0) {
             servingWeight = calculatedWeight;
-            // Nutrients are per 100g/ml in FDC API, so we scale to the serving size
-            ratio = servingWeight / 100;
-        } else {
-            servingWeight = 100;
+            // FDC Branded nutrients are already per serving, so keep ratio at 1
             ratio = 1;
         }
 
@@ -99,39 +214,33 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
             servingSize = item.householdServingFullText;
         } else if (item.servingSize && item.servingSizeUnit) {
             servingSize = `${item.servingSize} ${item.servingSizeUnit}`;
-        } else {
-            servingSize = `${Math.round(servingWeight)}g`;
         }
 
     } else if (isPer100g) {
         // Foundation/Legacy foods: Use foodPortions to find a "normal" serving
-        if (item.foodPortions && item.foodPortions.length > 0) {
-            // Try to find a portion that isn't just "100g"
-            const portion = item.foodPortions.find(p => p.modifier && p.modifier !== 'g' && p.modifier !== 'gm') || item.foodPortions[0];
-
-            if (portion) {
-                servingWeight = portion.gramWeight;
-                if (portion.portionDescription) {
-                    servingSize = portion.portionDescription;
-                } else if (portion.modifier) {
-                    servingSize = `${portion.amount || 1} ${portion.modifier}`;
-                } else {
-                    servingSize = `${Math.round(portion.gramWeight)}g`;
-                }
-                ratio = servingWeight / 100;
+        const portion = pickPortion(item.foodPortions);
+        if (portion) {
+            servingWeight = portion.gramWeight;
+            if (portion.portionDescription) {
+                servingSize = portion.portionDescription;
+            } else if (portion.modifier) {
+                servingSize = `${portion.amount || 1} ${portion.modifier}`;
+            } else {
+                servingSize = `${Math.round(portion.gramWeight)} g`;
             }
+            ratio = servingWeight / 100;
         }
     }
 
-    // Ensure gram weight is visible in the main label
+    // Ensure gram weight is visible in the main label when known
     if (servingWeight) {
-        const weightStr = `${Math.round(servingWeight)}g`;
-        if (!servingSize.includes(weightStr) && !servingSize.includes('oz') && !servingSize.includes('ml')) {
-            if (servingSize.includes('(')) {
-                servingSize = servingSize.replace(')', ` - ${weightStr})`);
-            } else {
-                servingSize = `${servingSize} (${weightStr})`;
+        const weightStr = `${Math.round(servingWeight)} g`;
+        if (servingSize.includes('(')) {
+            if (!servingSize.includes(weightStr)) {
+                servingSize = servingSize.replace(/\)$/, `, ${weightStr})`);
             }
+        } else {
+            servingSize = `${servingSize} (${weightStr})`;
         }
     }
 
@@ -142,7 +251,10 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
     const fat = parseFloat((getNutrientValue(1004) * ratio).toFixed(1));
     const carbs = parseFloat((getNutrientValue(1005) * ratio).toFixed(1));
 
-    const energyCandidate = (getNutrientValue(1008) || getNutrientValue(2047) || getNutrientValue(2048)) * ratio;
+    // Prefer kcal; fall back to kJ -> kcal
+    const rawKcal = getNutrientValue(1008) || getNutrientValue(208);
+    const rawKj = getNutrientValue(2046);
+    const energyCandidate = (rawKcal || (rawKj ? rawKj / 4.184 : 0)) * ratio;
     const macroCalories = protein * 4 + carbs * 4 + fat * 9;
     const calories = (!energyCandidate || Math.abs(energyCandidate - macroCalories) > 0.15 * macroCalories)
         ? Math.round(macroCalories)
@@ -165,13 +277,13 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         item.foodPortions.forEach(p => {
             if ((p.modifier === 'g' || p.modifier === 'gram' || p.modifier === 'grams') && !p.portionDescription) return;
 
+            const isMain = servingWeight !== undefined && Math.abs(p.gramWeight - servingWeight) < 1;
+            if (isMain) return;
+
             let name = p.portionDescription || '';
 
-            // If no description, construct from modifier
             if (!name && p.modifier) {
-                // Clean up modifier (e.g. "large" -> "Large")
                 const mod = p.modifier.charAt(0).toUpperCase() + p.modifier.slice(1);
-                // If amount is 1, just use modifier name if it sounds standalone (e.g. "Large"), else "1 Slice"
                 if (p.amount === 1 && !['Cup', 'Tbsp', 'Tsp', 'Slice', 'Piece'].includes(mod)) {
                     name = mod;
                 } else {
@@ -179,21 +291,19 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
                 }
             }
 
-            if (name) {
-                const weight = Math.round(p.gramWeight);
-                const displayName = `${name} (${weight}g)`;
+            if (!name) {
+                name = `${Math.round(p.gramWeight)} g`;
+            }
 
-                // Deduplicate against the main servingSize to avoid listing the same thing twice
-                // e.g. if main is "1 large egg (50g)" and this is "Large (50g)", it's roughly the same
-                const isSameAsMain = Math.abs(p.gramWeight - servingWeight) < 1;
+            const weight = Math.round(p.gramWeight);
+            const displayName = `${name} (${weight} g)`;
 
-                if (!seenNames.has(displayName) && !isSameAsMain) {
-                    seenNames.add(displayName);
-                    altServings.push({
-                        servingName: displayName,
-                        servingWeight: p.gramWeight
-                    });
-                }
+            if (!seenNames.has(displayName)) {
+                seenNames.add(displayName);
+                altServings.push({
+                    servingName: displayName,
+                    servingWeight: p.gramWeight
+                });
             }
         });
     }
@@ -219,91 +329,48 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
  * MODULE: USDA Database Emulator
  */
 export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => {
-    // 1. FAST PATH: Try USDA API first if key exists
+    const fetchUSDA = async (dataTypes: string) => {
+        const response = await fetch(
+            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=25&dataType=${dataTypes}&requireAllWords=true`
+        );
+        if (!response.ok) return null;
+        const data = await response.json();
+        return data.foods as USDAFood[];
+    };
+
+    const hydrateWithDetails = async (foods: USDAFood[]) => {
+        // Fetch detail (with portions) for the top items to get true serving sizes
+        const top = foods.slice(0, 4); // limit hydration to top 4 to reduce latency
+        const detailed = await Promise.all(
+            top.map(async f => (await fetchFoodDetail(f.fdcId)) || f)
+        );
+        // Replace only the top slice with hydrated versions
+        return detailed.concat(foods.slice(4));
+    };
+
     if (USDA_API_KEY) {
         try {
-            // requireAllWords=true improves relevance significantly
-            const response = await fetch(`${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=20&dataType=Foundation,SR Legacy,Branded&requireAllWords=true`);
-            if (response.ok) {
-                const data = await response.json();
-                if (data.foods && data.foods.length > 0) {
-                    return data.foods.map(mapUSDAResponseToFoodItem);
-                }
-            } else {
-                console.warn(`USDA API Error: ${response.status} ${response.statusText}`);
+            // 1) Try only Foundation/SR/Survey first to avoid branded candy "eggs"
+            const primary = await fetchUSDA('Foundation,SR Legacy,Survey');
+            if (primary && primary.length) {
+                const hydrated = await hydrateWithDetails(primary);
+                const sorted = hydrated.slice().sort((a, b) => scoreFood(b, query) - scoreFood(a, query));
+                return sorted.map(mapUSDAResponseToFoodItem);
+            }
+
+            // 2) Fallback to Branded only if nothing else found
+            const branded = await fetchUSDA('Branded');
+            if (branded && branded.length) {
+                const hydrated = await hydrateWithDetails(branded);
+                const sorted = hydrated.slice().sort((a, b) => scoreFood(b, query) - scoreFood(a, query));
+                return sorted.map(mapUSDAResponseToFoodItem);
             }
         } catch (err) {
             console.error("USDA API error:", err);
         }
     }
 
-    // 2. SLOW PATH: Gemini Fallback
-    const ai = getClient();
-    if (!ai) return [];
-
-    try {
-        const response = await ai.models.generateContent({
-            model: 'gemini-3-flash-preview',
-            contents: `Search for a diverse range of food items matching the query: "${query}".
-      
-      Operational Logic:
-      1. Quantity: Return approximately 12-15 distinct results.
-      2. Diversity: Include raw, cooked, and branded options.
-      
-      Output Schema Rules:
-      - servingWeight must be in grams.
-      - fdcId should be a realistic simulated ID.
-      - altServings: Include array of common sizes. Ensure servingName INCLUDES the weight (e.g. "Small (38g)", "Large (50g)").
-      - populate 'micronutrients' if possible.
-      `,
-            config: {
-                responseMimeType: "application/json",
-                responseSchema: {
-                    type: Type.ARRAY,
-                    items: {
-                        type: Type.OBJECT,
-                        properties: {
-                            name: { type: Type.STRING },
-                            calories: { type: Type.NUMBER },
-                            protein: { type: Type.NUMBER },
-                            carbs: { type: Type.NUMBER },
-                            fat: { type: Type.NUMBER },
-                            servingSize: { type: Type.STRING },
-                            servingWeight: { type: Type.NUMBER },
-                            brand: { type: Type.STRING },
-                            source: { type: Type.STRING, enum: ['USDA', 'Branded', 'User'] },
-                            fdcId: { type: Type.STRING },
-                            altServings: {
-                                type: Type.ARRAY,
-                                items: {
-                                    type: Type.OBJECT,
-                                    properties: {
-                                        servingName: { type: Type.STRING },
-                                        servingWeight: { type: Type.NUMBER }
-                                    }
-                                }
-                            }
-                        },
-                        required: ["name", "calories", "protein", "carbs", "fat", "servingSize", "servingWeight", "source"]
-                    }
-                }
-            }
-        });
-
-        if (response.text) {
-            const data = JSON.parse(response.text);
-            if (Array.isArray(data)) {
-                return data.map((item, idx) => ({
-                    id: `ai-${Date.now()}-${idx}`,
-                    ...item
-                })) as FoodItem[];
-            }
-        }
-        return [];
-    } catch (error) {
-        console.error("Error searching food with Gemini:", error);
-        return [];
-    }
+    return [];
 };
 
 export const analyzeFoodImage = async (base64Image: string): Promise<FoodItem | null> => {
