@@ -1,4 +1,3 @@
-
 import { GoogleGenAI, Type } from "@google/genai";
 import { DiaryEntry, AIAnalysisResult, FoodItem, MicronutrientReport, NutrientData } from '../types';
 import { MICRONUTRIENT_CONFIG, USDA_NUTRIENT_MAP } from '../constants';
@@ -240,6 +239,14 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
             calculatedWeight = size * 453.592;
         } else if (['kg', 'kilogram', 'kilograms'].includes(unit)) {
             calculatedWeight = size * 1000;
+        } else if (['tbsp', 'tablespoon', 'tablespoons'].includes(unit)) {
+            calculatedWeight = size * 14.2; // Approx density
+        } else if (['tsp', 'teaspoon', 'teaspoons'].includes(unit)) {
+            calculatedWeight = size * 4.8;
+        } else if (['cup', 'cups'].includes(unit)) {
+            calculatedWeight = size * 240;
+        } else if (['fl oz', 'fluid ounce', 'fluid ounces'].includes(unit)) {
+            calculatedWeight = size * 29.57;
         }
 
         // Attempt to extract weight from text if unit parsing failed but text exists e.g. "1 cup (240ml)"
@@ -267,8 +274,20 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
 
         if (calculatedWeight > 0) {
             servingWeight = calculatedWeight;
-            // FDC Branded nutrients are already per serving, so keep ratio at 1
-            ratio = 1;
+            // FDC Branded nutrients are typically per 100g/ml, so we must scale
+            ratio = servingWeight / 100;
+        }
+
+        // Fallback: If we still don't have a weight, but we have a serving size string like "1 Tbsp", try to estimate
+        if (!servingWeight && (item.householdServingFullText || (item.servingSize && item.servingSizeUnit))) {
+            const text = (item.householdServingFullText || `${item.servingSize} ${item.servingSizeUnit}`).toLowerCase();
+            if (text.includes('tbsp') || text.includes('tablespoon')) {
+                servingWeight = 14.2; // Assume 1 tbsp
+                ratio = servingWeight / 100;
+            } else if (text.includes('tsp') || text.includes('teaspoon')) {
+                servingWeight = 4.8;
+                ratio = servingWeight / 100;
+            }
         }
 
         // Set display text
@@ -317,10 +336,9 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
     const rawKcal = getNutrientValue(1008) || getNutrientValue(208);
     const rawKj = getNutrientValue(2046);
     const energyCandidate = (rawKcal || (rawKj ? rawKj / 4.184 : 0)) * ratio;
-    const macroCalories = protein * 4 + carbs * 4 + fat * 9;
-    const calories = (!energyCandidate || Math.abs(energyCandidate - macroCalories) > 0.15 * macroCalories)
-        ? Math.round(macroCalories)
-        : Math.round(energyCandidate);
+
+    // Use USDA energy value directly
+    const calories = Math.round(energyCandidate);
 
     // Map Micronutrients
     const micronutrients: Record<string, number> = {};
@@ -374,7 +392,7 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
     let displayName = item.description;
     const isBrandedNoBrand = dataTypeLower === 'branded' && (!item.brandOwner || String(item.brandOwner || '').trim() === '');
     if (isBrandedNoBrand) {
-        displayName = `${item.description} (Branded)`;
+        displayName = `${item.description} (Commercial)`;
     }
 
     return {
@@ -386,7 +404,7 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         fat: parseFloat(fat.toFixed(1)),
         servingSize,
         servingWeight,
-        brand: item.brandOwner || (item.dataType === 'Branded' ? 'Commercial' : 'USDA'),
+        brand: item.brandOwner || (dataTypeLower === 'branded' ? 'Commercial' : 'USDA'),
         source: 'USDA',
         fdcId: item.fdcId.toString(),
         altServings: altServings.length > 0 ? altServings : undefined,
@@ -414,7 +432,7 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
 
     const fetchUSDA = async (dataTypes: string) => {
         const response = await fetch(
-            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=25&dataType=${dataTypes}&requireAllWords=true`
+            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=25&dataType=${dataTypes}`
         );
         if (!response.ok) return null;
         const data = await response.json();
@@ -558,8 +576,17 @@ export const analyzeDiary = async (diary: DiaryEntry[], scope: string = 'Full Da
          - Identify antinutrients (phytates, oxalates) ONLY if foods containing them are present.
          - Do not hallucinate ingredients.
 
-      4. **Outputs**:
-         - "bioavailabilityScore" (0-100): Net efficiency score.
+      4. **Scoring Rubric (Strict)**:
+         - **Base Score**: Start at 100.
+         - **Quantity Scaling**: Scale all penalties/bonuses based on the QUANTITY consumed. A small amount = small penalty; large amount = max penalty.
+         - **Seed Oil Penalty**: DEDUCT 6-8 points for presence of industrial seed oils (Canola, Soybean, Corn, Cottonseed, Sunflower, Vegetable Oil).
+         - **Oxalate Penalty**: DEDUCT 7-10 points for high oxalate foods (e.g. raw spinach, rhubarb, almonds, beets) without calcium pairing.
+         - **Phytic Acid Penalty**: DEDUCT 5 points for high phytic acid foods (e.g. unsoaked oats, legumes, whole grains) that block mineral uptake.
+         - **Synergy Bonus**: ADD 5-10 points for positive pairings (Vit C + Iron, Fat + Vit D/A/E/K).
+         - **Bioavailability Bonus**: ADD points for highly bioavailable forms (Heme iron, egg protein, whey).
+
+      5. **Outputs**:
+         - "bioavailabilityScore" (0-100): Net efficiency score based on the rubric above.
          - "summary": High-level biochemical summary of the day.
          - "absorptionNotes": Specific bullet points. You MUST specify which meal the interaction occurs in. (e.g. "[Breakfast] Phytates in oats reduced zinc absorption").
          - "color": Hex color code for the score.
