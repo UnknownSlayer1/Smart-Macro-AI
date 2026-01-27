@@ -230,37 +230,22 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         const size = item.servingSize || 0;
         let calculatedWeight = 0;
 
-        // Robust Unit Conversion
-        if (['g', 'gram', 'grams', 'ml', 'milliliter', 'milliliters'].includes(unit)) {
+        // STRICT CONVERSION ONLY: No assumptions about density (cups, spoons, etc)
+        if (['g', 'gram', 'grams', 'gr'].includes(unit)) {
             calculatedWeight = size;
+        } else if (['ml', 'milliliter', 'milliliters'].includes(unit)) {
+            calculatedWeight = size; // Assume 1g/ml density for standard labeling
         } else if (['oz', 'ounce', 'ounces'].includes(unit)) {
             calculatedWeight = size * 28.3495;
         } else if (['lb', 'pound', 'pounds'].includes(unit)) {
             calculatedWeight = size * 453.592;
         } else if (['kg', 'kilogram', 'kilograms'].includes(unit)) {
             calculatedWeight = size * 1000;
-        } else if (['tbsp', 'tablespoon', 'tablespoons'].includes(unit)) {
-            calculatedWeight = size * 14.2; // Approx density
-        } else if (['tsp', 'teaspoon', 'teaspoons'].includes(unit)) {
-            calculatedWeight = size * 4.8;
-        } else if (['cup', 'cups'].includes(unit)) {
-            calculatedWeight = size * 240;
         } else if (['fl oz', 'fluid ounce', 'fluid ounces'].includes(unit)) {
-            calculatedWeight = size * 29.57;
+            calculatedWeight = size * 29.5735;
         }
 
-        // Attempt to extract weight from text if unit parsing failed but text exists e.g. "1 cup (240ml)"
-        if (calculatedWeight === 0 && item.householdServingFullText) {
-            const weightMatch = item.householdServingFullText.match(/\((\d+(\.\d+)?)\s*(g|ml|oz)\)/i);
-            if (weightMatch) {
-                const val = parseFloat(weightMatch[1]);
-                const u = weightMatch[3].toLowerCase();
-                if (u === 'g' || u === 'ml') calculatedWeight = val;
-                if (u === 'oz') calculatedWeight = val * 28.35;
-            }
-        }
-
-        // If still unknown, try foodPortions (USDA-provided) to derive weight/label
+        // If no explicit weight in servingSize, check if USDA provided portion data (common fallback)
         if (calculatedWeight === 0 && item.foodPortions && item.foodPortions.length > 0) {
             const portion = pickPortion(item.foodPortions);
             if (portion) {
@@ -278,19 +263,7 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
             ratio = servingWeight / 100;
         }
 
-        // Fallback: If we still don't have a weight, but we have a serving size string like "1 Tbsp", try to estimate
-        if (!servingWeight && (item.householdServingFullText || (item.servingSize && item.servingSizeUnit))) {
-            const text = (item.householdServingFullText || `${item.servingSize} ${item.servingSizeUnit}`).toLowerCase();
-            if (text.includes('tbsp') || text.includes('tablespoon')) {
-                servingWeight = 14.2; // Assume 1 tbsp
-                ratio = servingWeight / 100;
-            } else if (text.includes('tsp') || text.includes('teaspoon')) {
-                servingWeight = 4.8;
-                ratio = servingWeight / 100;
-            }
-        }
-
-        // Set display text
+        // Set display text directly from source
         if (item.householdServingFullText) {
             servingSize = item.householdServingFullText;
         } else if (item.servingSize && item.servingSizeUnit) {
@@ -432,7 +405,7 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
 
     const fetchUSDA = async (dataTypes: string) => {
         const response = await fetch(
-            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=25&dataType=${dataTypes}`
+            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=50&dataType=${dataTypes}` // Increased pageSize to 50
         );
         if (!response.ok) return null;
         const data = await response.json();
@@ -441,12 +414,12 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
 
     const hydrateWithDetails = async (foods: USDAFood[]) => {
         // Fetch detail (with portions) for the top items to get true serving sizes
-        const top = foods.slice(0, 4); // limit hydration to top 4 to reduce latency
+        const top = foods.slice(0, 20); // limit hydration to top 20 to reduce latency
         const detailed = await Promise.all(
             top.map(async f => (await fetchFoodDetail(f.fdcId)) || f)
         );
         // Replace only the top slice with hydrated versions
-        return detailed.concat(foods.slice(4));
+        return detailed.concat(foods.slice(20));
     };
 
     if (USDA_API_KEY) {
