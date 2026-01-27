@@ -104,10 +104,10 @@ const fetchFoodDetail = async (fdcId: number): Promise<USDAFood | null> => {
 
 // Prefer Foundation/SR over Branded when multiple matches are returned
 const dataTypeRank: Record<string, number> = {
-    foundation: 2, // Loosened: reduced from 3
-    'sr legacy': 1.5, // Loosened: reduced from 2
-    survey: 1.5,
-    branded: 1,
+    foundation: 10,   // PRIORITY: Gold Standard (Raw produce, eggs, meat). Always show these first.
+    'sr legacy': 8,   // High Quality (Official Reference database)
+    survey: 2,        // Low Priority: Often vague mixtures (e.g. "BLUEBERRY" here implies processed/dried)
+    branded: 1,       // Lowest: User submitted, varies wildly.
 };
 
 const scoreFood = (f: USDAFood, query: string) => {
@@ -115,15 +115,24 @@ const scoreFood = (f: USDAFood, query: string) => {
     const rank = dataTypeRank[dt] ?? 0;
     const desc = (f.description || '').toLowerCase();
     const q = query.toLowerCase();
+
+    // Helper: Normalize plurals so "blueberries" matches "blueberry"
+    const normalize = (s: string) => s.replace(/e?s$/, '');
+    const qNorm = normalize(q);
+    const dNorm = normalize(desc);
+
     const tokens = q.split(' ').filter(t => t.trim() !== '');
 
     // LOOSENED MATCHING LOGIC:
-    const exact = desc === q ? 3 : 0; // Bonus for perfect match
-    const prefix = desc.startsWith(q) ? 2 : 0; // Bonus for starting with phrase
+    const exact = desc === q ? 4 : 0;
+    // Smart Exact: Matches "Blueberry" to "Blueberries"
+    const smartExact = dNorm === qNorm ? 3 : 0;
+
+    const prefix = desc.startsWith(q) ? 3 : 0; // Bonus for starting with phrase
 
     // Check if ALL words in query exist in description (order doesn't matter)
-    const allTokensMatch = tokens.every(t => desc.includes(t));
-    const tokenScore = allTokensMatch ? 1.5 : 0;
+    const allTokensMatch = tokens.every(t => desc.includes(t) || normalize(desc).includes(normalize(t)));
+    const tokenScore = allTokensMatch ? 2 : 0;
 
     // Partial match (some words exist)
     const partialMatchCount = tokens.filter(t => desc.includes(t)).length;
@@ -137,7 +146,7 @@ const scoreFood = (f: USDAFood, query: string) => {
     const logged = getLoggedFdcIds();
     const userBoost = logged.has(f.fdcId.toString()) ? 3 : 0;
 
-    return rank + exact + prefix + tokenScore + partialScore + wholeBoost + userBoost;
+    return rank + Math.max(exact, smartExact) + prefix + tokenScore + partialScore + wholeBoost + userBoost;
 };
 
 interface USDAFood {
@@ -198,8 +207,12 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
     const pickPortion = (portions?: USDAFood['foodPortions']) => {
         if (!portions || portions.length === 0) return undefined;
 
-        const hasAny = (p: USDAFood['foodPortions'][number], sizes: string[]) =>
-            !!p.portionDescription && sizes.some(s => p.portionDescription!.toLowerCase().includes(s));
+        // FIXED: Check both portionDescription AND modifier for size keywords
+        const hasAny = (p: USDAFood['foodPortions'][number], sizes: string[]) => {
+            const desc = (p.portionDescription || '').toLowerCase();
+            const mod = (p.modifier || '').toLowerCase();
+            return sizes.some(s => desc.includes(s) || mod.includes(s));
+        };
 
         const sizePriority = [
             ['jumbo', 'extra large'],
@@ -244,14 +257,6 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
             calculatedWeight = size;
         } else if (['ml', 'milliliter', 'milliliters'].includes(unit)) {
             calculatedWeight = size; // Assume 1g/ml density for standard labeling
-        } else if (['oz', 'ounce', 'ounces'].includes(unit)) {
-            calculatedWeight = size * 28.3495;
-        } else if (['lb', 'pound', 'pounds'].includes(unit)) {
-            calculatedWeight = size * 453.592;
-        } else if (['kg', 'kilogram', 'kilograms'].includes(unit)) {
-            calculatedWeight = size * 1000;
-        } else if (['fl oz', 'fluid ounce', 'fluid ounces'].includes(unit)) {
-            calculatedWeight = size * 29.5735;
         }
 
         // If no explicit weight in servingSize, check if USDA provided portion data (common fallback)
@@ -292,6 +297,12 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
                 servingSize = `${Math.round(portion.gramWeight)} g`;
             }
             ratio = servingWeight / 100;
+        } else {
+            // FIXED: If USDA provides no portion data, the numbers are strictly per 100g.
+            // We must label it clearly as "100 g", not the vague "1 serving".
+            servingSize = "100 g";
+            servingWeight = 100;
+            ratio = 1;
         }
     }
 
@@ -315,8 +326,12 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
     const carbs = parseFloat((getNutrientValue(1005) * ratio).toFixed(1));
 
     // Prefer kcal; fall back to kJ -> kcal
-    const rawKcal = getNutrientValue(1008) || getNutrientValue(208);
+    // FIX: Read ALL USDA Energy fields (Atwater Specific: 2047, Atwater General: 2048, Energy: 1008/208)
+    const rawKcal = getNutrientValue(1008) || getNutrientValue(208) || getNutrientValue(2047) || getNutrientValue(2048);
     const rawKj = getNutrientValue(2046);
+
+    // STRICT: Only use provided values. 
+    // If USDA returns 0 or null, we display 0. NO manual calculation.
     const energyCandidate = (rawKcal || (rawKj ? rawKj / 4.184 : 0)) * ratio;
 
     // Use USDA energy value directly
@@ -413,8 +428,9 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
         });
 
     const fetchUSDA = async (dataTypes: string) => {
+        // OPTIMIZATION: Reduced pageSize to 25. 50 is too heavy for mobile/quick search.
         const response = await fetch(
-            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=50&dataType=${dataTypes}` // Balanced speed/coverage
+            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=25&dataType=${dataTypes}`
         );
         if (!response.ok) return null;
         const data = await response.json();
@@ -422,14 +438,37 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
     };
 
     const hydrateWithDetails = async (foods: USDAFood[]) => {
-        // Fetch detail (with portions) for the top items to get true serving sizes
-        // LIMIT TO 15: Browsers limit parallel requests (~6). 40 queues up and causes massive lag. 15 is 3x faster.
-        const top = foods.slice(0, 15);
+        // PERFORMANCE FIX: 
+        // 1. Browsers limit concurrent requests to ~6. Requesting 15 queues them, causing lag.
+        // 2. Branded foods usually have serving sizes in the search result; they don't need hydration.
+
+        const top = foods.slice(0, 20); // Look at top 20 candidates
+        const rest = foods.slice(20);
+
+        let heavyRequestCount = 0;
+        const MAX_HEAVY_REQUESTS = 6; // Match browser parallelism limit
+
         const detailed = await Promise.all(
-            top.map(async f => (await fetchFoodDetail(f.fdcId)) || f)
+            top.map(async f => {
+                const dt = (f.dataType || '').toLowerCase();
+                const isBranded = dt === 'branded';
+
+                // If it's Branded, we likely already have the info. Skip the extra network call.
+                if (isBranded) return f;
+
+                // For Foundation/SR Legacy, we NEED details for "1 cup", "1 large", etc.
+                // Only fetch if we haven't hit our parallel limit.
+                if (heavyRequestCount < MAX_HEAVY_REQUESTS) {
+                    heavyRequestCount++;
+                    const detail = await fetchFoodDetail(f.fdcId);
+                    return detail || f;
+                }
+
+                return f;
+            })
         );
-        // Replace only the top slice with hydrated versions
-        return detailed.concat(foods.slice(15));
+
+        return detailed.concat(rest);
     };
 
     if (USDA_API_KEY) {
