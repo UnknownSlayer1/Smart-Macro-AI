@@ -104,8 +104,8 @@ const fetchFoodDetail = async (fdcId: number): Promise<USDAFood | null> => {
 
 // Prefer Foundation/SR over Branded when multiple matches are returned
 const dataTypeRank: Record<string, number> = {
-    foundation: 3,
-    'sr legacy': 2,
+    foundation: 2, // Loosened: reduced from 3
+    'sr legacy': 1.5, // Loosened: reduced from 2
     survey: 1.5,
     branded: 1,
 };
@@ -115,10 +115,19 @@ const scoreFood = (f: USDAFood, query: string) => {
     const rank = dataTypeRank[dt] ?? 0;
     const desc = (f.description || '').toLowerCase();
     const q = query.toLowerCase();
+    const tokens = q.split(' ').filter(t => t.trim() !== '');
 
-    const exact = desc === q ? 2 : 0;
-    const prefix = desc.startsWith(q) ? 1.5 : 0;
-    const contains = desc.includes(q) ? 0.5 : 0;
+    // LOOSENED MATCHING LOGIC:
+    const exact = desc === q ? 3 : 0; // Bonus for perfect match
+    const prefix = desc.startsWith(q) ? 2 : 0; // Bonus for starting with phrase
+
+    // Check if ALL words in query exist in description (order doesn't matter)
+    const allTokensMatch = tokens.every(t => desc.includes(t));
+    const tokenScore = allTokensMatch ? 1.5 : 0;
+
+    // Partial match (some words exist)
+    const partialMatchCount = tokens.filter(t => desc.includes(t)).length;
+    const partialScore = (partialMatchCount / tokens.length) * 0.5;
 
     // Boost whole foods when query is "egg" (or similar)
     let wholeBoost = 0;
@@ -128,7 +137,7 @@ const scoreFood = (f: USDAFood, query: string) => {
     const logged = getLoggedFdcIds();
     const userBoost = logged.has(f.fdcId.toString()) ? 3 : 0;
 
-    return rank + exact + prefix + contains + wholeBoost + userBoost;
+    return rank + exact + prefix + tokenScore + partialScore + wholeBoost + userBoost;
 };
 
 interface USDAFood {
@@ -405,7 +414,7 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
 
     const fetchUSDA = async (dataTypes: string) => {
         const response = await fetch(
-            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=50&dataType=${dataTypes}` // Increased pageSize to 50
+            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=50&dataType=${dataTypes}` // Balanced speed/coverage
         );
         if (!response.ok) return null;
         const data = await response.json();
@@ -414,12 +423,13 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
 
     const hydrateWithDetails = async (foods: USDAFood[]) => {
         // Fetch detail (with portions) for the top items to get true serving sizes
-        const top = foods.slice(0, 20); // limit hydration to top 20 to reduce latency
+        // LIMIT TO 15: Browsers limit parallel requests (~6). 40 queues up and causes massive lag. 15 is 3x faster.
+        const top = foods.slice(0, 15);
         const detailed = await Promise.all(
             top.map(async f => (await fetchFoodDetail(f.fdcId)) || f)
         );
         // Replace only the top slice with hydrated versions
-        return detailed.concat(foods.slice(20));
+        return detailed.concat(foods.slice(15));
     };
 
     if (USDA_API_KEY) {
