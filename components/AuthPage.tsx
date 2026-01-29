@@ -1,7 +1,8 @@
 
 import React, { useState } from 'react';
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, User } from 'firebase/auth';
-import { auth } from '@/src/services/firebase';
+import { doc, setDoc } from 'firebase/firestore';
+import { auth, db } from '@/src/services/firebase';
 
 interface AuthPageProps {
     onLogin: (user: User) => void;
@@ -25,6 +26,15 @@ const AuthPage: React.FC<AuthPageProps> = ({ onLogin }) => {
             const credential = isLogin
                 ? await signInWithEmailAndPassword(auth, email, password)
                 : await createUserWithEmailAndPassword(auth, email, password);
+
+            if (!isLogin && credential.user) {
+                await setDoc(doc(db, 'users', credential.user.uid), {
+                    email: email,
+                    firstName: firstName,
+                    lastName: lastName,
+                    createdAt: new Date().toISOString()
+                });
+            }
 
             onLogin(credential.user);
         } catch (err: any) {

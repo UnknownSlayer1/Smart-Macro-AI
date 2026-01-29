@@ -4,7 +4,7 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { DiaryEntry, MealType, DailyTargets, AIAnalysisResult, MicronutrientReport } from '../types';
 import { DEFAULT_TARGETS } from '../constants';
 import { analyzeDiary } from '../services/geminiService';
-import { db } from '@/src/services/firebase';
+import { auth, db } from '@/src/services/firebase';
 
 export const useNutriTrack = (userId: string | null) => {
   const [currentDate, setCurrentDate] = useState(new Date());
@@ -66,7 +66,15 @@ export const useNutriTrack = (userId: string | null) => {
           const data = snapshot.data() as {
             diaryData?: Record<string, DiaryEntry[]>;
             dailyTargets?: DailyTargets;
+            email?: string;
           };
+
+          // Self-healing: Ensure email exists in Firestore
+          if (!data.email && auth.currentUser?.email) {
+            setDoc(userDocRef, { email: auth.currentUser.email }, { merge: true })
+              .catch(err => console.error('Failed to auto-patch email:', err));
+          }
+
           if (!isCancelled) {
             setDiaryData(data.diaryData ?? {});
             setDailyTargets(data.dailyTargets ?? DEFAULT_TARGETS);
