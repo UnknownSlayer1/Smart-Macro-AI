@@ -2,7 +2,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { MOCK_FOOD_DB } from '../constants';
 import { FoodItem, MealType, DailyTargets, DiaryEntry } from '../types';
-import { searchFoodDatabase, saveLoggedFdcId, saveFoodToCache } from '../services/geminiService';
+import { searchFoodDatabase, saveLoggedFdcId, saveFoodToCache, hydrateFoodItemDetails } from '../services/geminiService';
 import MicronutrientsModal from './MicronutrientsModal';
 import { useCameraScanner } from '../hooks/useCameraScanner';
 
@@ -19,6 +19,14 @@ interface AddFoodModalProps {
 type ModalStep = 'search' | 'configure' | 'camera';
 
 const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onUpdate, targetMeal, dailyTargets, initialEntry }) => {
+  const cleanServingLabel = (label?: string) => {
+    if (!label) return '';
+    return label
+      .replace(/\b(\d+(?:\.\d+)?)\s*g\b\s*\(\s*\1\s*g\s*\)/gi, '$1 g')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  };
+
   // Step State
   const [step, setStep] = useState<ModalStep>('search');
 
@@ -27,7 +35,11 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null);
   const [isSearchingAI, setIsSearchingAI] = useState(false);
   const [aiSearchResults, setAiSearchResults] = useState<FoodItem[]>([]);
+  const [isHydratingResults, setIsHydratingResults] = useState(false);
+  const [isHydratingSelection, setIsHydratingSelection] = useState(false);
   const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchRequestIdRef = useRef(0);
+  const hydrateRequestIdRef = useRef(0);
 
   // Persistence State
   const [favorites, setFavorites] = useState<FoodItem[]>(() => {
@@ -109,6 +121,8 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
         setSearchTerm('');
         setAiSearchResults([]);
         setIsSearchingAI(false);
+        setIsHydratingResults(false);
+        setIsHydratingSelection(false);
       } else {
         // Add Mode
         setStep('search');
@@ -118,6 +132,8 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
         setAmount('1');
         setUnit('serving');
         setIsSearchingAI(false);
+        setIsHydratingResults(false);
+        setIsHydratingSelection(false);
       }
       setShowMicro(false);
     }
@@ -131,6 +147,13 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
 
     if (!searchTerm.trim()) {
       setAiSearchResults([]);
+      setIsSearchingAI(false);
+      return;
+    }
+
+    if (searchTerm.trim().length < 2) {
+      setAiSearchResults([]);
+      setIsSearchingAI(false);
       return;
     }
 
@@ -138,7 +161,7 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
     setIsSearchingAI(true);
     searchDebounceRef.current = setTimeout(() => {
       handleAISearch(searchTerm);
-    }, 600);
+    }, 350);
 
   }, [searchTerm]);
 
@@ -150,24 +173,103 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
 
   const handleAISearch = async (termToSearch: string = searchTerm) => {
     if (!termToSearch) return;
+    const requestId = ++searchRequestIdRef.current;
+
+    const hydrateVisibleResults = async (results: FoodItem[]) => {
+      const candidates = results
+        .map((food, index) => ({ food, index }))
+        .filter(x => x.food.source === 'USDA' && !!x.food.fdcId)
+        .slice(0, 8);
+
+      if (candidates.length === 0) return;
+
+      setIsHydratingResults(true);
+      try {
+        const hydratedMap = new Map<number, FoodItem>();
+
+        // Keep hydration bounded (two at a time) so search remains responsive.
+        for (let i = 0; i < candidates.length; i += 2) {
+          const batch = candidates.slice(i, i + 2);
+          const hydratedBatch = await Promise.all(batch.map(async ({ food, index }) => {
+            const hydrated = await hydrateFoodItemDetails(food);
+            return { index, hydrated };
+          }));
+
+          if (requestId !== searchRequestIdRef.current) return;
+          hydratedBatch.forEach(({ index, hydrated }) => hydratedMap.set(index, hydrated));
+        }
+
+        if (requestId !== searchRequestIdRef.current) return;
+
+        const merged = [...results];
+        let changed = false;
+        hydratedMap.forEach((hydrated, index) => {
+          const current = merged[index];
+          if (!current) return;
+          if (
+            hydrated.servingSize !== current.servingSize ||
+            hydrated.servingWeight !== current.servingWeight ||
+            hydrated.calories !== current.calories ||
+            hydrated.protein !== current.protein ||
+            hydrated.carbs !== current.carbs ||
+            hydrated.fat !== current.fat
+          ) {
+            merged[index] = hydrated;
+            changed = true;
+          }
+        });
+
+        if (changed) {
+          setAiSearchResults(merged);
+        }
+      } catch (e) {
+        if (requestId !== searchRequestIdRef.current) return;
+        console.error(e);
+      } finally {
+        if (requestId === searchRequestIdRef.current) {
+          setIsHydratingResults(false);
+        }
+      }
+    };
+
     setIsSearchingAI(true);
     try {
       const results = await searchFoodDatabase(termToSearch);
+      if (requestId !== searchRequestIdRef.current) return;
       if (results) {
         setAiSearchResults(results);
+        hydrateVisibleResults(results);
       }
     } catch (e) {
+      if (requestId !== searchRequestIdRef.current) return;
       console.error(e);
     } finally {
-      setIsSearchingAI(false);
+      if (requestId === searchRequestIdRef.current) {
+        setIsSearchingAI(false);
+      }
     }
   };
 
-  const handleSelectFood = (food: FoodItem) => {
+  const handleSelectFood = async (food: FoodItem) => {
     setSelectedFood(food);
     setAmount('1');
     setUnit('serving');
     setStep('configure');
+
+    const requestId = ++hydrateRequestIdRef.current;
+    setIsHydratingSelection(true);
+    try {
+      const hydrated = await hydrateFoodItemDetails(food);
+      if (requestId !== hydrateRequestIdRef.current) return;
+      setSelectedFood(hydrated);
+    } catch (e) {
+      if (requestId !== hydrateRequestIdRef.current) return;
+      console.error(e);
+    } finally {
+      if (requestId === hydrateRequestIdRef.current) {
+        setIsHydratingSelection(false);
+      }
+    }
   };
 
   const toggleFavorite = (e: React.MouseEvent, food: FoodItem) => {
@@ -254,6 +356,15 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
     return unit;
   };
 
+  const servingLabel = (selectedFood?.servingSize || '').toLowerCase();
+  const nameLabel = (selectedFood?.name || '').toLowerCase();
+  const isPrimaryServingGramBased = /^\s*\d+(\.\d+)?\s*(g|gram|grams)\b/.test(servingLabel);
+  const showGramOption = !isPrimaryServingGramBased || unit === 'g';
+
+  const hasLiquidServingUnit = /\b(ml|milliliter|milliliters|millilitre|millilitres|l|liter|liters|litre|litres|fl\s?oz|fluid\s?ounce|fluid\s?ounces)\b/.test(servingLabel);
+  const hasLiquidKeyword = /\b(water|juice|milk|drink|beverage|soda|cola|coffee|tea|latte|smoothie|shake|broth|stock|soup|wine|beer)\b/.test(nameLabel);
+  const showMlOption = hasLiquidServingUnit || hasLiquidKeyword || unit === 'ml';
+
   const scaledFood = useMemo(() => {
     if (!selectedFood) return null;
     const base = selectedFood;
@@ -323,7 +434,7 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
             {renderSourceBadge(food.source)}
           </div>
           <div className="text-xs text-gray-500 dark:text-gray-400 flex items-center mt-0.5">
-            {food.servingSize} • {food.calories} kcal
+            {cleanServingLabel(food.servingSize)} • {food.calories} kcal
             {food.servingWeight && <span className="ml-1 text-gray-400">({food.servingWeight}g)</span>}
           </div>
         </div>
@@ -500,6 +611,9 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
                     )
                   ) : (
                     <>
+                      {isHydratingResults && !isSearchingAI && (
+                        <div className="text-xs text-emerald-500 dark:text-emerald-400 mb-2 px-1">Refining USDA serving details...</div>
+                      )}
                       {filteredFoods.map(renderFoodItem)}
                       {!isSearchingAI && (
                         <div className="pt-4 text-center">
@@ -539,8 +653,11 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
                 </button>
               </div>
               <p className="text-sm text-gray-500 dark:text-gray-400 mt-2">
-                Standard Serving: {selectedFood.servingSize}
+                Standard Serving: {cleanServingLabel(selectedFood.servingSize)}
               </p>
+              {isHydratingSelection && (
+                <p className="text-xs text-emerald-500 dark:text-emerald-400 mt-1">Refining USDA serving details...</p>
+              )}
             </div>
 
             <div className="p-6 space-y-6 flex-1 overflow-y-auto">
@@ -563,17 +680,17 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
                     onChange={handleUnitChange}
                     className="w-full px-4 py-3 bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none text-gray-900 dark:text-white appearance-none"
                   >
-                    <option value="serving">{selectedFood.servingSize}</option>
+                    <option value="serving">{cleanServingLabel(selectedFood.servingSize)}</option>
                     {selectedFood.altServings?.map((alt, idx) => (
                       <option key={idx} value={`alt_${idx}`}>{alt.servingName}</option>
                     ))}
                     {selectedFood.servingWeight && (
                       <>
                         <option disabled>──────────</option>
-                        <option value="g">Grams (g)</option>
+                        {showGramOption && <option value="g">Grams (g)</option>}
                         <option value="oz">Ounces (oz)</option>
                         <option value="lb">Pounds (lb)</option>
-                        <option value="ml">Milliliters (ml)</option>
+                        {showMlOption && <option value="ml">Milliliters (ml)</option>}
                       </>
                     )}
                   </select>

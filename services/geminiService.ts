@@ -21,6 +21,42 @@ const getClient = () => {
  */
 const USDA_API_KEY = import.meta.env.VITE_USDA_API_KEY;
 const USDA_API_URL = 'https://api.nal.usda.gov/fdc/v1/foods/search';
+const SEARCH_CACHE_TTL_MS = 3 * 60 * 1000;
+const searchResultCache = new Map<string, { timestamp: number; results: FoodItem[] }>();
+
+const buildQueryVariants = (rawQuery: string): string[] => {
+    const base = rawQuery.trim().toLowerCase();
+    if (!base) return [];
+
+    const variants = new Set<string>();
+    variants.add(base);
+
+    // Normalize punctuation that USDA search often handles poorly in free-text queries.
+    const punctuationNormalized = base
+        .replace(/[\/|]+/g, ' ')
+        .replace(/[()\[\],]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    if (punctuationNormalized) variants.add(punctuationNormalized);
+
+    // Expand ratio notation like "93/7" into terms USDA is more likely to match.
+    const ratioMatch = base.match(/\b(\d{1,3})\s*\/\s*(\d{1,3})\b/);
+    if (ratioMatch) {
+        const lean = ratioMatch[1];
+        const fat = ratioMatch[2];
+
+        const ratioAsWords = punctuationNormalized.replace(/\b\d{1,3}\s*\/\s*\d{1,3}\b/, `${lean} ${fat}`);
+        variants.add(ratioAsWords.trim());
+
+        const withLeanFat = punctuationNormalized.replace(/\b\d{1,3}\s*\/\s*\d{1,3}\b/, `${lean}% lean ${fat}% fat`);
+        variants.add(withLeanFat.trim());
+
+        const withLean = punctuationNormalized.replace(/\b\d{1,3}\s*\/\s*\d{1,3}\b/, `${lean}% lean`);
+        variants.add(withLean.trim());
+    }
+
+    return Array.from(variants).filter(Boolean);
+};
 
 // Track user's logged items for personalized ranking
 const getLoggedFdcIds = (): Set<string> => {
@@ -88,7 +124,8 @@ const fetchFoodDetail = async (fdcId: number): Promise<USDAFood | null> => {
     if (!USDA_API_KEY) return null;
     try {
         const base = USDA_API_URL.replace('/foods/search', '');
-        const resp = await fetch(`${base}/${fdcId}?api_key=${USDA_API_KEY}`);
+        // USDA detail endpoint is /food/{fdcId}; without /food we lose portion metadata and fall back to 100 g.
+        const resp = await fetch(`${base}/food/${fdcId}?api_key=${USDA_API_KEY}`);
         if (!resp.ok) {
             detailCache.set(fdcId, null);
             return null;
@@ -99,6 +136,20 @@ const fetchFoodDetail = async (fdcId: number): Promise<USDAFood | null> => {
     } catch {
         detailCache.set(fdcId, null);
         return null;
+    }
+};
+
+const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> => {
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    try {
+        return await Promise.race([
+            promise,
+            new Promise<null>(resolve => {
+                timeoutHandle = setTimeout(() => resolve(null), timeoutMs);
+            })
+        ]);
+    } finally {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
     }
 };
 
@@ -306,15 +357,19 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         }
     }
 
-    // Ensure gram weight is visible in the main label when known
+    // Ensure gram weight is visible in the main label when known,
+    // but avoid duplicates like "115 g (115 g)".
     if (servingWeight) {
         const weightStr = `${Math.round(servingWeight)} g`;
-        if (servingSize.includes('(')) {
-            if (!servingSize.includes(weightStr)) {
-                servingSize = servingSize.replace(/\)$/, `, ${weightStr})`);
+        const hasAnyGramWeight = /\b\d+(\.\d+)?\s*g\b/i.test(servingSize);
+        if (!hasAnyGramWeight) {
+            if (servingSize.includes('(')) {
+                if (!servingSize.includes(weightStr)) {
+                    servingSize = servingSize.replace(/\)$/, `, ${weightStr})`);
+                }
+            } else {
+                servingSize = `${servingSize} (${weightStr})`;
             }
-        } else {
-            servingSize = `${servingSize} (${weightStr})`;
         }
     }
 
@@ -409,13 +464,40 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
     };
 };
 
+export const hydrateFoodItemDetails = async (food: FoodItem): Promise<FoodItem> => {
+    if (food.source !== 'USDA' || !food.fdcId) {
+        return food;
+    }
+
+    const fdcId = Number(food.fdcId);
+    if (!Number.isFinite(fdcId)) {
+        return food;
+    }
+
+    const detailed = await withTimeout(fetchFoodDetail(fdcId), 2500);
+    if (!detailed) {
+        return food;
+    }
+
+    return mapUSDAResponseToFoodItem(detailed);
+};
+
 /**
  * MODULE: USDA Database Emulator
  */
 export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => {
+    const queryVariants = buildQueryVariants(query);
+    const normalizedQuery = queryVariants[0] || '';
+    if (!normalizedQuery) return [];
+
+    const cachedSearch = searchResultCache.get(normalizedQuery);
+    if (cachedSearch && (Date.now() - cachedSearch.timestamp) < SEARCH_CACHE_TTL_MS) {
+        return cachedSearch.results;
+    }
+
     // 1. Check local cache first for instant results
     const cache = getFoodCache();
-    const q = query.toLowerCase();
+    const q = normalizedQuery;
     const cachedMatches = Array.from(cache.values())
         .filter(f => f.name.toLowerCase().includes(q))
         .sort((a, b) => {
@@ -427,11 +509,15 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
             return 0;
         });
 
-    const fetchUSDA = async (dataTypes: string) => {
+    const fetchUSDA = async (dataTypes: string, queryText: string) => {
         // OPTIMIZATION: Reduced pageSize to 25. 50 is too heavy for mobile/quick search.
+        const controller = new AbortController();
+        const timeoutHandle = setTimeout(() => controller.abort(), 3500);
         const response = await fetch(
-            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(query)}&pageSize=25&dataType=${dataTypes}`
+            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(queryText)}&pageSize=20&dataType=${dataTypes}`,
+            { signal: controller.signal }
         );
+        clearTimeout(timeoutHandle);
         if (!response.ok) return null;
         const data = await response.json();
         return data.foods as USDAFood[];
@@ -442,11 +528,11 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
         // 1. Browsers limit concurrent requests to ~6. Requesting 15 queues them, causing lag.
         // 2. Branded foods usually have serving sizes in the search result; they don't need hydration.
 
-        const top = foods.slice(0, 20); // Look at top 20 candidates
-        const rest = foods.slice(20);
+        const top = foods.slice(0, 10); // Look at top 10 candidates for fast initial UX
+        const rest = foods.slice(10);
 
         let heavyRequestCount = 0;
-        const MAX_HEAVY_REQUESTS = 6; // Match browser parallelism limit
+        const MAX_HEAVY_REQUESTS = 2;
 
         const detailed = await Promise.all(
             top.map(async f => {
@@ -460,7 +546,7 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
                 // Only fetch if we haven't hit our parallel limit.
                 if (heavyRequestCount < MAX_HEAVY_REQUESTS) {
                     heavyRequestCount++;
-                    const detail = await fetchFoodDetail(f.fdcId);
+                    const detail = await withTimeout(fetchFoodDetail(f.fdcId), 1200);
                     return detail || f;
                 }
 
@@ -473,28 +559,32 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
 
     if (USDA_API_KEY) {
         try {
-            // Fetch both Foundation/SR/Survey AND Branded in parallel, then merge and sort
-            const [primary, branded] = await Promise.all([
-                fetchUSDA('Foundation,SR Legacy,Survey'),
-                fetchUSDA('Branded')
-            ]);
+            for (const queryText of queryVariants) {
+                // Fetch both Foundation/SR/Survey AND Branded in parallel, then merge and sort
+                const [primary, branded] = await Promise.all([
+                    fetchUSDA('Foundation,SR Legacy,Survey', queryText),
+                    fetchUSDA('Branded', queryText)
+                ]);
 
-            const combined = [
-                ...(primary || []),
-                ...(branded || [])
-            ];
+                const combined = [
+                    ...(primary || []),
+                    ...(branded || [])
+                ];
 
-            if (combined.length) {
-                // Sort by score (Foundation/SR/Survey rank higher) before hydrating
-                const sorted = combined.sort((a, b) => scoreFood(b, query) - scoreFood(a, query));
-                const hydrated = await hydrateWithDetails(sorted);
-                const usdaResults = hydrated.map(mapUSDAResponseToFoodItem);
+                if (combined.length) {
+                    // Sort by score (Foundation/SR/Survey rank higher) before hydrating
+                    const sorted = combined.sort((a, b) => scoreFood(b, normalizedQuery) - scoreFood(a, normalizedQuery));
+                    const hydrated = await hydrateWithDetails(sorted);
+                    const usdaResults = hydrated.map(mapUSDAResponseToFoodItem);
 
-                // Merge: cached results first (already logged), then USDA
-                const seenIds = new Set(cachedMatches.map(f => f.id));
-                const newUSDA = usdaResults.filter(f => !seenIds.has(f.id));
+                    // Merge: cached results first (already logged), then USDA
+                    const seenIds = new Set(cachedMatches.map(f => f.id));
+                    const newUSDA = usdaResults.filter(f => !seenIds.has(f.id));
 
-                return [...cachedMatches, ...newUSDA];
+                    const mergedResults = [...cachedMatches, ...newUSDA];
+                    searchResultCache.set(normalizedQuery, { timestamp: Date.now(), results: mergedResults });
+                    return mergedResults;
+                }
             }
         } catch (err) {
             console.error("USDA API error:", err);
@@ -502,6 +592,7 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
     }
 
     // Fallback to cached only if USDA fails
+    searchResultCache.set(normalizedQuery, { timestamp: Date.now(), results: cachedMatches });
     return cachedMatches;
 };
 
