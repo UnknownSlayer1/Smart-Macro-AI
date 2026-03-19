@@ -258,6 +258,22 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
     const pickPortion = (portions?: USDAFood['foodPortions']) => {
         if (!portions || portions.length === 0) return undefined;
 
+        const isGramOnly = (p: USDAFood['foodPortions'][number]) => {
+            const desc = (p.portionDescription || '').trim().toLowerCase();
+            const mod = (p.modifier || '').trim().toLowerCase();
+            const descLooksGramOnly = /^\d+(?:\.\d+)?\s*(g|gram|grams)$/.test(desc);
+            const modIsGram = ['g', 'gm', 'gram', 'grams'].includes(mod);
+            return descLooksGramOnly || modIsGram;
+        };
+
+        const householdKeywords = /(fruit|whole|piece|slice|wedge|cup|tbsp|tsp|tablespoon|teaspoon|stalk|spear|link|patty|fillet|breast|leg|thigh|drumstick|clove|leaf|ear|pod)/i;
+
+        const pickBy = (predicate: (p: USDAFood['foodPortions'][number]) => boolean) => {
+            const candidate = portions.find(p => !isGramOnly(p) && predicate(p));
+            if (candidate) return candidate;
+            return portions.find(predicate);
+        };
+
         // FIXED: Check both portionDescription AND modifier for size keywords
         const hasAny = (p: USDAFood['foodPortions'][number], sizes: string[]) => {
             const desc = (p.portionDescription || '').toLowerCase();
@@ -273,15 +289,23 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         ];
 
         for (const group of sizePriority) {
-            const hit = portions.find(p => hasAny(p, group));
+            const hit = pickBy(p => hasAny(p, group));
             if (hit) return hit;
         }
 
+        // Prefer household-style measures over gram-only rows.
+        const household = pickBy(p => {
+            const desc = p.portionDescription || '';
+            const mod = p.modifier || '';
+            return householdKeywords.test(desc) || householdKeywords.test(mod);
+        });
+        if (household) return household;
+
         // Diameter-based (e.g., apples)
-        const diameter = portions.find(p => p.portionDescription?.match(/(cm|inch|in|\")/i));
+        const diameter = pickBy(p => !!p.portionDescription?.match(/(cm|inch|in|\")/i));
         if (diameter) return diameter;
 
-        const withDesc = portions.find(p => p.portionDescription);
+        const withDesc = pickBy(p => !!p.portionDescription);
         if (withDesc) return withDesc;
 
         const nonGram = portions.find(p => p.modifier && !['g', 'gm', 'gram', 'grams'].includes(p.modifier.toLowerCase()));

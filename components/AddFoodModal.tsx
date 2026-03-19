@@ -433,10 +433,18 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
             {food.name}
             {renderSourceBadge(food.source)}
           </div>
-          <div className="text-xs text-gray-500 dark:text-gray-400 flex items-center mt-0.5">
-            {cleanServingLabel(food.servingSize)} • {food.calories} kcal
-            {food.servingWeight && <span className="ml-1 text-gray-400">({food.servingWeight}g)</span>}
-          </div>
+          {(() => {
+            const servingText = cleanServingLabel(food.servingSize);
+            const servingHasGram = /\b\d+(?:\.\d+)?\s*g\b/i.test(servingText);
+            const roundedWeight = food.servingWeight ? Math.round(food.servingWeight) : null;
+
+            return (
+              <div className="text-xs text-gray-500 dark:text-gray-400 flex items-center mt-0.5">
+                {servingText} • {food.calories} kcal
+                {roundedWeight !== null && !servingHasGram && <span className="ml-1 text-gray-400">({roundedWeight}g)</span>}
+              </div>
+            );
+          })()}
         </div>
       </div>
       <div className="text-xs font-medium flex space-x-2 flex-shrink-0 ml-3">
