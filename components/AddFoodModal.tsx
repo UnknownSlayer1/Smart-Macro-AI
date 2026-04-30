@@ -2,6 +2,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { MOCK_FOOD_DB } from '../constants';
 import { FoodItem, MealType, DailyTargets, DiaryEntry } from '../types';
+import { calculateMultiplier, convertAmountBetweenUnits, getDisplayUnitLabel, isMassUnit } from '../src/domain/food/portionMath';
 import { searchFoodDatabase, saveLoggedFdcId, saveFoodToCache, hydrateFoodItemDetails } from '../services/geminiService';
 import MicronutrientsModal from './MicronutrientsModal';
 import { useCameraScanner } from '../hooks/useCameraScanner';
@@ -290,22 +291,6 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
 
   const numericAmount = parseFloat(amount) || 0;
 
-  const getGramsPerUnit = (u: string): number => {
-    if (!selectedFood) return 0;
-    if (u === 'serving') return selectedFood.servingWeight || 0;
-    if (u === 'g') return 1;
-    if (u === 'oz') return 28.3495;
-    if (u === 'lb') return 453.592;
-    if (u === 'ml') return 1;
-    if (u.startsWith('alt_')) {
-      const idx = parseInt(u.split('_')[1]);
-      return selectedFood.altServings?.[idx]?.servingWeight || 0;
-    }
-    return 0;
-  };
-
-  const isMassUnit = (u: string) => ['g', 'oz', 'lb', 'ml'].includes(u);
-
   const handleUnitChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const newUnit = e.target.value;
 
@@ -315,12 +300,9 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
     if (numericAmount > 0 && selectedFood) {
       if (oldIsMass || newIsMass) {
         // Perform mass conversion
-        const oldFactor = getGramsPerUnit(unit);
-        const newFactor = getGramsPerUnit(newUnit);
-        if (oldFactor > 0 && newFactor > 0) {
-          const totalGrams = numericAmount * oldFactor;
-          const newAmount = totalGrams / newFactor;
-          setAmount(parseFloat(newAmount.toFixed(2)).toString());
+        const converted = convertAmountBetweenUnits(selectedFood, numericAmount, unit, newUnit);
+        if (converted !== null) {
+          setAmount(parseFloat(converted.toFixed(2)).toString());
         }
       }
       // Else: Portion to Portion switch. Keep 'amount' as is (e.g. 1).
@@ -328,33 +310,7 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
     setUnit(newUnit);
   };
 
-  const calculateMultiplier = () => {
-    if (!selectedFood) return 1;
-    if (unit === 'serving') return numericAmount;
-    if (selectedFood.servingWeight) {
-      const gramsPerUnit = getGramsPerUnit(unit);
-      if (gramsPerUnit === 0) return 0;
-      const totalGrams = numericAmount * gramsPerUnit;
-      return totalGrams / selectedFood.servingWeight;
-    }
-    // If no servingWeight (e.g., branded with unknown grams), only allow serving/alt units; mass units are hidden
-    return 1;
-  };
-
-  const multiplier = calculateMultiplier();
-
-  const getDisplayUnitLabel = () => {
-    if (unit === 'serving') return 'Servings';
-    if (unit === 'g') return 'g';
-    if (unit === 'oz') return 'oz';
-    if (unit === 'lb') return 'lb';
-    if (unit === 'ml') return 'ml';
-    if (unit.startsWith('alt_')) {
-      const idx = parseInt(unit.split('_')[1]);
-      return selectedFood?.altServings?.[idx]?.servingName || 'serving';
-    }
-    return unit;
-  };
+  const multiplier = calculateMultiplier(selectedFood, unit, numericAmount);
 
   const servingLabel = (selectedFood?.servingSize || '').toLowerCase();
   const nameLabel = (selectedFood?.name || '').toLowerCase();
@@ -385,7 +341,7 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
       fat: parseFloat(((base.fat as number) * multiplier).toFixed(1)),
       micronutrients: scaledMicros,
       displayQuantity: numericAmount,
-      displayUnit: getDisplayUnitLabel(),
+      displayUnit: getDisplayUnitLabel(selectedFood, unit),
       selectedUnit: unit,
       originalItem: (base as any).originalItem || base
     };
