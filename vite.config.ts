@@ -17,6 +17,9 @@ export default defineConfig(({ mode }) => {
     VITE_FIREBASE_APP_ID: env.VITE_FIREBASE_APP_ID ? 'present' : 'missing',
   });
   return {
+    // Use a relative base in production so built HTML can load assets
+    // correctly when deployed to a subpath or static host.
+    base: mode === 'production' ? './' : '/',
     envDir,
     server: {
       port: 3000,
