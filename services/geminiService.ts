@@ -257,8 +257,9 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
     // Pick the most descriptive portion: size (jumbo/large/medium/small), then diameter, then description, then non-gram modifiers
     const pickPortion = (portions?: USDAFood['foodPortions']) => {
         if (!portions || portions.length === 0) return undefined;
+        type USDAPortion = NonNullable<USDAFood['foodPortions']>[number];
 
-        const isGramOnly = (p: USDAFood['foodPortions'][number]) => {
+        const isGramOnly = (p: USDAPortion) => {
             const desc = (p.portionDescription || '').trim().toLowerCase();
             const mod = (p.modifier || '').trim().toLowerCase();
             const descLooksGramOnly = /^\d+(?:\.\d+)?\s*(g|gram|grams)$/.test(desc);
@@ -268,14 +269,14 @@ const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
 
         const householdKeywords = /(fruit|whole|piece|slice|wedge|cup|tbsp|tsp|tablespoon|teaspoon|stalk|spear|link|patty|fillet|breast|leg|thigh|drumstick|clove|leaf|ear|pod)/i;
 
-        const pickBy = (predicate: (p: USDAFood['foodPortions'][number]) => boolean) => {
+        const pickBy = (predicate: (p: USDAPortion) => boolean) => {
             const candidate = portions.find(p => !isGramOnly(p) && predicate(p));
             if (candidate) return candidate;
             return portions.find(predicate);
         };
 
         // FIXED: Check both portionDescription AND modifier for size keywords
-        const hasAny = (p: USDAFood['foodPortions'][number], sizes: string[]) => {
+        const hasAny = (p: USDAPortion, sizes: string[]) => {
             const desc = (p.portionDescription || '').toLowerCase();
             const mod = (p.modifier || '').toLowerCase();
             return sizes.some(s => desc.includes(s) || mod.includes(s));

@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "favicon:bust": "node scripts/bump-favicon-version.mjs"
   },
   "dependencies": {
     "react-dom": "^19.2.3",
