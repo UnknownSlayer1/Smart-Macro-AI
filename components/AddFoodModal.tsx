@@ -63,8 +63,8 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
   }, [recents]);
 
   // Configure State
-  const [amount, setAmount] = useState<string>('1');
-  const [unit, setUnit] = useState<string>('serving');
+  const [amount, setAmount] = useState<string>('100');
+  const [unit, setUnit] = useState<string>('g');
 
   // Micronutrient Modal State
   const [showMicro, setShowMicro] = useState(false);
@@ -72,8 +72,8 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
   // Handle Scan Success
   const handleScanSuccess = (food: FoodItem) => {
     setSelectedFood(food);
-    setAmount('1');
-    setUnit('serving');
+    setAmount('100');
+    setUnit('g');
     setStep('configure');
   };
 
@@ -105,19 +105,8 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
         setStep('configure');
         // Use original item if available to prevent double-scaling
         setSelectedFood(initialEntry.originalItem || initialEntry);
-        setAmount(initialEntry.displayQuantity?.toString() || '1');
-
-        if (initialEntry.selectedUnit) {
-          setUnit(initialEntry.selectedUnit);
-        } else {
-          const disp = initialEntry.displayUnit;
-          if (disp === 'Servings' || disp === 'Serving') setUnit('serving');
-          else if (disp === 'g') setUnit('g');
-          else if (disp === 'oz') setUnit('oz');
-          else if (disp === 'lb') setUnit('lb');
-          else if (disp === 'ml') setUnit('ml');
-          else setUnit('serving');
-        }
+        setAmount('100');
+        setUnit('g');
 
         setSearchTerm('');
         setAiSearchResults([]);
@@ -130,8 +119,8 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
         setSearchTerm('');
         setAiSearchResults([]);
         setSelectedFood(null);
-        setAmount('1');
-        setUnit('serving');
+        setAmount('100');
+        setUnit('g');
         setIsSearchingAI(false);
         setIsHydratingResults(false);
         setIsHydratingSelection(false);
@@ -139,6 +128,13 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
       setShowMicro(false);
     }
   }, [isOpen, initialEntry]);
+
+  useEffect(() => {
+    if (!initialEntry && selectedFood) {
+      setAmount('100');
+      setUnit('g');
+    }
+  }, [selectedFood, initialEntry]);
 
   // Auto-search effect
   useEffect(() => {
@@ -253,8 +249,8 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
 
   const handleSelectFood = async (food: FoodItem) => {
     setSelectedFood(food);
-    setAmount('1');
-    setUnit('serving');
+    setAmount('100');
+    setUnit('g');
     setStep('configure');
 
     const requestId = ++hydrateRequestIdRef.current;

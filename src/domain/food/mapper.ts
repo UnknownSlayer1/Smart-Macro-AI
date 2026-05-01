@@ -120,6 +120,7 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
     let servingSize = '1 serving';
     let servingWeight: number | undefined = undefined;
     let ratio = 1; // how much to scale per-source values to the display serving
+    let suppressWeightLabel = false;
 
     const dataTypeLower = item.dataType ? item.dataType.toLowerCase() : '';
     const isPer100g = dataTypeLower === 'foundation' || dataTypeLower === 'sr legacy' || dataTypeLower.includes('survey');
@@ -177,15 +178,21 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         } else {
             // FIXED: If USDA provides no portion data, the numbers are strictly per 100g.
             // We must label it clearly as "100 g", not the vague "1 serving".
-            servingSize = "100 g";
+            servingSize = 'Serving';
             servingWeight = 100;
             ratio = 1;
+            suppressWeightLabel = true;
         }
+    }
+
+    if (/^\s*\d+(?:\.\d+)?\s*(g|gram|grams|gm)\s*$/i.test(servingSize)) {
+        servingSize = 'Serving';
+        suppressWeightLabel = true;
     }
 
     // Ensure gram weight is visible in the main label when known,
     // but avoid duplicates like "115 g (115 g)".
-    if (servingWeight) {
+    if (servingWeight && !suppressWeightLabel) {
         const weightStr = `${Math.round(servingWeight)} g`;
         const hasAnyGramWeight = /\b\d+(\.\d+)?\s*g\b/i.test(servingSize);
         if (!hasAnyGramWeight) {
@@ -227,31 +234,35 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         micronutrients[key] = (micronutrients[key] || 0) + (val * ratio);
     });
 
-    // Extract Alternate Servings
+    // Extract Alternate Servings (exclude weight-only portions)
     const altServings: { servingName: string; servingWeight: number }[] = [];
     const seenNames = new Set<string>();
+    const isWeightOnly = (text: string) => /^\s*\d+(?:\.\d+)?\s*(g|gram|grams|gm|kg|oz|lb|ml|l)\s*$/i.test(text);
 
     if (item.foodPortions) {
         item.foodPortions.forEach(p => {
-            if ((p.modifier === 'g' || p.modifier === 'gram' || p.modifier === 'grams') && !p.portionDescription) return;
+            const desc = (p.portionDescription || '').trim();
+            const mod = (p.modifier || '').trim();
+            const descIsWeightOnly = desc ? isWeightOnly(desc) : false;
+            const modIsWeightOnly = mod ? isWeightOnly(mod) : false;
+
+            if (!desc && !mod) return;
+            if (descIsWeightOnly || modIsWeightOnly) return;
 
             const isMain = servingWeight !== undefined && Math.abs(p.gramWeight - servingWeight) < 1;
             if (isMain) return;
 
-            let name = p.portionDescription || '';
-
-            if (!name && p.modifier) {
-                const mod = p.modifier.charAt(0).toUpperCase() + p.modifier.slice(1);
-                if (p.amount === 1 && !['Cup', 'Tbsp', 'Tsp', 'Slice', 'Piece'].includes(mod)) {
-                    name = mod;
+            let name = desc;
+            if (!name && mod) {
+                const modLabel = mod.charAt(0).toUpperCase() + mod.slice(1);
+                if (p.amount === 1 && !['Cup', 'Tbsp', 'Tsp', 'Slice', 'Piece'].includes(modLabel)) {
+                    name = modLabel;
                 } else {
-                    name = `${p.amount || 1} ${mod}`;
+                    name = `${p.amount || 1} ${modLabel}`;
                 }
             }
 
-            if (!name) {
-                name = `${Math.round(p.gramWeight)} g`;
-            }
+            if (!name) return;
 
             const weight = Math.round(p.gramWeight);
             const displayName = `${name} (${weight} g)`;
@@ -265,6 +276,7 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
             }
         });
     }
+
 
     // For branded items without a clear brand owner, append "(Branded)" to name for clarity
     let displayName = item.description;

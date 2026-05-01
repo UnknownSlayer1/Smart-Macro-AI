@@ -35,13 +35,10 @@ export const convertAmountBetweenUnits = (
 export const calculateMultiplier = (food: FoodItem | null, unit: string, amount: number) => {
     if (!food) return 1;
     if (unit === 'serving') return amount;
-    if (food.servingWeight) {
-        const gramsPerUnit = getGramsPerUnit(food, unit);
-        if (gramsPerUnit === 0) return 0;
-        const totalGrams = amount * gramsPerUnit;
-        return totalGrams / food.servingWeight;
-    }
-    return 1;
+    const gramsPerUnit = getGramsPerUnit(food, unit);
+    if (gramsPerUnit === 0) return 0;
+    const totalGrams = amount * gramsPerUnit;
+    return totalGrams / 100;
 };
 
 export const getDisplayUnitLabel = (food: FoodItem | null, unit: string) => {
