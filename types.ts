@@ -44,7 +44,7 @@ export interface DailyTargets {
 export interface AIAnalysisResult {
   bioavailabilityScore: number; // 0-100 Net Nutrient Score
   summary: string;
-  absorptionNotes: string[]; // Specific notes on inhibitors (phytates/oxalates) or synergies
+  absorptionNotes: { mealName: string; impact: 'positive' | 'negative' | 'warning'; text: string }[]; // Specific notes on inhibitors (phytates/oxalates) or synergies
   color: string; // hex for the bioavailability score
   analysisScope?: string; // 'Full Day' or MealType
 }

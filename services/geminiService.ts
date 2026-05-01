@@ -406,7 +406,18 @@ export const analyzeDiary = async (diary: DiaryEntry[], scope: string = 'Full Da
                     properties: {
                         bioavailabilityScore: { type: Type.NUMBER },
                         summary: { type: Type.STRING },
-                        absorptionNotes: { type: Type.ARRAY, items: { type: Type.STRING } },
+                        absorptionNotes: {
+                            type: Type.ARRAY,
+                            items: {
+                                type: Type.OBJECT,
+                                properties: {
+                                    mealName: { type: Type.STRING },
+                                    impact: { type: Type.STRING, enum: ['positive', 'negative', 'warning'] },
+                                    text: { type: Type.STRING }
+                                },
+                                required: ['mealName', 'impact', 'text']
+                            }
+                        },
                         color: { type: Type.STRING }
                     },
                     required: ["bioavailabilityScore", "summary", "absorptionNotes", "color"]

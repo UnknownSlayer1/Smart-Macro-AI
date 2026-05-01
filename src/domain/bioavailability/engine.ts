@@ -31,8 +31,9 @@ export const buildBioavailabilityPrompt = (diary: DiaryEntry[], scope: string): 
          - Identify antinutrients (phytates, oxalates) ONLY if foods containing them are present.
          - Do not hallucinate ingredients.
 
-      4. **Scoring Rubric (Strict)**:
+        4. **Scoring Rubric (Strict)**:
          - **Base Score**: Start at 100.
+            - **Competitive Inhibition Penalty**: You MUST deduct 5 to 15 points for any competitive mineral inhibition (e.g., Calcium vs. Iron, Zinc vs. Copper) or presence of antinutrients.
          - **Quantity Scaling**: Scale all penalties/bonuses based on the QUANTITY consumed. A small amount = small penalty; large amount = max penalty.
          - **Seed Oil Penalty**: DEDUCT 6-8 points for presence of industrial seed oils (Canola, Soybean, Corn, Cottonseed, Sunflower, Vegetable Oil).
          - **Oxalate Penalty**: DEDUCT 7-10 points for high oxalate foods (e.g. raw spinach, rhubarb, almonds, beets) without calcium pairing.
@@ -40,10 +41,10 @@ export const buildBioavailabilityPrompt = (diary: DiaryEntry[], scope: string): 
          - **Synergy Bonus**: ADD 5-10 points for positive pairings (Vit C + Iron, Fat + Vit D/A/E/K).
          - **Bioavailability Bonus**: ADD points for highly bioavailable forms (Heme iron, egg protein, whey).
 
-      5. **Outputs**:
+        5. **Outputs**:
          - "bioavailabilityScore" (0-100): Net efficiency score based on the rubric above.
          - "summary": High-level biochemical summary of the day.
-         - "absorptionNotes": Specific bullet points. You MUST specify which meal the interaction occurs in. (e.g. "[Breakfast] Phytates in oats reduced zinc absorption").
+            - "absorptionNotes": Array of objects with keys { mealName, impact, text } where impact is "positive" | "negative" | "warning". You MUST specify which meal the interaction occurs in.
          - "color": Hex color code for the score.
 
       Generate JSON report.`;
