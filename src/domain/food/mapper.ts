@@ -238,6 +238,29 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
     const altServings: { servingName: string; servingWeight: number }[] = [];
     const seenNames = new Set<string>();
     const isWeightOnly = (text: string) => /^\s*\d+(?:\.\d+)?\s*(g|gram|grams|gm|kg|oz|lb|ml|l)\s*$/i.test(text);
+    const hasWeightSuffix = (text: string) => /\(\s*\d+(?:\.\d+)?\s*g\s*\)/i.test(text);
+
+    const pushAltServing = (name: string, weight?: number) => {
+        const trimmed = name.trim();
+        if (!trimmed || isWeightOnly(trimmed)) return;
+
+        let displayName = trimmed;
+        if (weight && !hasWeightSuffix(displayName)) {
+            displayName = `${displayName} (${Math.round(weight)}g)`;
+        }
+
+        if (!seenNames.has(displayName)) {
+            seenNames.add(displayName);
+            altServings.push({
+                servingName: displayName,
+                servingWeight: weight || 0
+            });
+        }
+    };
+
+    if (item.householdServingFullText) {
+        pushAltServing(item.householdServingFullText, servingWeight);
+    }
 
     if (item.foodPortions) {
         item.foodPortions.forEach(p => {
@@ -264,16 +287,7 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
 
             if (!name) return;
 
-            const weight = Math.round(p.gramWeight);
-            const displayName = `${name} (${weight} g)`;
-
-            if (!seenNames.has(displayName)) {
-                seenNames.add(displayName);
-                altServings.push({
-                    servingName: displayName,
-                    servingWeight: p.gramWeight
-                });
-            }
+            pushAltServing(name, p.gramWeight);
         });
     }
 
