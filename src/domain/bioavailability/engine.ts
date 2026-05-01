@@ -1,0 +1,59 @@
+import { AIAnalysisResult, DiaryEntry } from '../../../types';
+
+export const buildBioavailabilityPrompt = (diary: DiaryEntry[], scope: string): string => {
+    // Group items by meal to ensure context-aware analysis
+    const meals: Record<string, string[]> = {};
+    diary.forEach(item => {
+        const mealKey = item.meal || 'Uncategorized';
+        if (!meals[mealKey]) meals[mealKey] = [];
+        meals[mealKey].push(`- ${item.name} (${item.displayQuantity || 1} ${item.displayUnit || 'serving'}): ${item.calories.toFixed(0)}kcal, P:${item.protein}g, C:${item.carbs}g, F:${item.fat}g`);
+    });
+
+    const foodLogSummary = Object.entries(meals).map(([mealName, items]) => {
+        return `[${mealName.toUpperCase()}]\n${items.join('\n')}`;
+    }).join('\n\n');
+
+    return `Persona: Advanced Precision Nutrition Engine. 
+      Scope: "${scope}".
+      
+      CURRENT FOOD LOG (Grouped by Meal):
+      ${foodLogSummary}
+
+      ANALYSIS PROTOCOL:
+      1. **Meal-Sequenced Analysis**: You must analyze interactions (inhibitions/synergies) strictly within the context of specific meals. 
+         - **Key Rule**: Nutrients in separate main meals (e.g., Breakfast vs Lunch) generally DO NOT interact. Do not claim calcium in breakfast blocks iron in lunch.
+         - **Within-Meal**: Analyze synergistic (e.g. Vit C + Iron) and inhibitory (e.g. Phytates + Zinc) factors occurring in the SAME meal.
+      
+      2. **Cross-Meal Interactions**: 
+         - Only mention potential interference between a Snack and a Meal if appropriate (e.g. heavy calcium snack eaten very close to an iron-rich meal). Qualify this with "if eaten close to...".
+
+      3. **Bioavailability & Antinutrients**:
+         - Identify antinutrients (phytates, oxalates) ONLY if foods containing them are present.
+         - Do not hallucinate ingredients.
+
+      4. **Scoring Rubric (Strict)**:
+         - **Base Score**: Start at 100.
+         - **Quantity Scaling**: Scale all penalties/bonuses based on the QUANTITY consumed. A small amount = small penalty; large amount = max penalty.
+         - **Seed Oil Penalty**: DEDUCT 6-8 points for presence of industrial seed oils (Canola, Soybean, Corn, Cottonseed, Sunflower, Vegetable Oil).
+         - **Oxalate Penalty**: DEDUCT 7-10 points for high oxalate foods (e.g. raw spinach, rhubarb, almonds, beets) without calcium pairing.
+         - **Phytic Acid Penalty**: DEDUCT 5 points for high phytic acid foods (e.g. unsoaked oats, legumes, whole grains) that block mineral uptake.
+         - **Synergy Bonus**: ADD 5-10 points for positive pairings (Vit C + Iron, Fat + Vit D/A/E/K).
+         - **Bioavailability Bonus**: ADD points for highly bioavailable forms (Heme iron, egg protein, whey).
+
+      5. **Outputs**:
+         - "bioavailabilityScore" (0-100): Net efficiency score based on the rubric above.
+         - "summary": High-level biochemical summary of the day.
+         - "absorptionNotes": Specific bullet points. You MUST specify which meal the interaction occurs in. (e.g. "[Breakfast] Phytates in oats reduced zinc absorption").
+         - "color": Hex color code for the score.
+
+      Generate JSON report.`;
+};
+
+export const parseAIResponse = (responseText: string, scope: string): AIAnalysisResult | null => {
+    try {
+        const result = JSON.parse(responseText);
+        return { ...result, analysisScope: scope } as AIAnalysisResult;
+    } catch {
+        return null;
+    }
+};
