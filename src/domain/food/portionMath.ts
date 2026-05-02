@@ -38,7 +38,8 @@ export const calculateMultiplier = (food: FoodItem | null, unit: string, amount:
     const gramsPerUnit = getGramsPerUnit(food, unit);
     if (gramsPerUnit === 0) return 0;
     const totalGrams = amount * gramsPerUnit;
-    return totalGrams / 100;
+    const baseGrams = food.servingWeight || 100;
+    return totalGrams / baseGrams;
 };
 
 export const getDisplayUnitLabel = (food: FoodItem | null, unit: string) => {

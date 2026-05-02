@@ -105,8 +105,10 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
         setStep('configure');
         // Use original item if available to prevent double-scaling
         setSelectedFood(initialEntry.originalItem || initialEntry);
-        setAmount('100');
-        setUnit('g');
+        const initialAmount = initialEntry.displayQuantity ?? 1;
+        const initialUnit = initialEntry.selectedUnit || 'serving';
+        setAmount(initialAmount.toString());
+        setUnit(initialUnit);
 
         setSearchTerm('');
         setAiSearchResults([]);
@@ -355,7 +357,15 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
         saveFoodToCache(selectedFood);
       }
 
-      onAdd(scaledFood, targetMeal);
+      if (initialEntry && onUpdate) {
+        onUpdate({
+          ...(scaledFood as DiaryEntry),
+          instanceId: initialEntry.instanceId,
+          meal: targetMeal
+        });
+      } else {
+        onAdd(scaledFood, targetMeal);
+      }
       // Recents disabled: do not persist recent items
     }
     onClose();

@@ -57,7 +57,38 @@ const buildQueryVariants = (rawQuery: string): string[] => {
         variants.add(withLean.trim());
     }
 
-    return Array.from(variants).filter(Boolean);
+    const normalizeToken = (token: string) => token.replace(/[^a-z0-9]/g, '');
+    const singularize = (token: string) => {
+        if (token.endsWith('ies') && token.length > 3) return `${token.slice(0, -3)}y`;
+        if (token.endsWith('es') && token.length > 2) return token.slice(0, -2);
+        if (token.endsWith('s') && token.length > 1) return token.slice(0, -1);
+        return token;
+    };
+
+    // Generic stop-words and prep descriptors (not food-specific).
+    const stopTokens = new Set([
+        'and', 'or', 'with', 'without', 'of', 'the', 'a', 'an', 'in', 'on', 'for',
+        'raw', 'cooked', 'fresh', 'frozen', 'dry', 'dried', 'unsalted', 'salted',
+        'plain', 'whole', 'lowfat', 'fatfree', 'nonfat', 'reduced', 'light'
+    ]);
+
+    const tokens = punctuationNormalized.split(' ')
+        .map(t => normalizeToken(t))
+        .filter(Boolean);
+
+    if (tokens.length) {
+        const singularTokens = tokens.map(singularize);
+        variants.add(tokens.join(' '));
+        variants.add(singularTokens.join(' '));
+
+        const filteredTokens = tokens.filter(t => !stopTokens.has(t));
+        const filteredSingular = singularTokens.filter(t => !stopTokens.has(t));
+
+        if (filteredTokens.length) variants.add(filteredTokens.join(' '));
+        if (filteredSingular.length) variants.add(filteredSingular.join(' '));
+    }
+
+    return Array.from(variants).filter(Boolean).slice(0, 6);
 };
 
 // Track user's logged items for personalized ranking
@@ -267,11 +298,11 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
         // 1. Browsers limit concurrent requests to ~6. Requesting 15 queues them, causing lag.
         // 2. Branded foods usually have serving sizes in the search result; they don't need hydration.
 
-        const top = foods.slice(0, 10); // Look at top 10 candidates for fast initial UX
-        const rest = foods.slice(10);
+        const top = foods.slice(0, 7); // Look at top 7 candidates for fast initial UX
+        const rest = foods.slice(7);
 
         let heavyRequestCount = 0;
-        const MAX_HEAVY_REQUESTS = 2;
+        const MAX_HEAVY_REQUESTS = 7;
 
         const detailed = await Promise.all(
             top.map(async f => {

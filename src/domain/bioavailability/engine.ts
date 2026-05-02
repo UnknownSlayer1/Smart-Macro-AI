@@ -33,11 +33,16 @@ export const buildBioavailabilityPrompt = (diary: DiaryEntry[], scope: string): 
 
         4. **Scoring Rubric (Strict)**:
          - **Base Score**: Start at 100.
-            - **Competitive Inhibition Penalty**: You MUST deduct 5 to 15 points for any competitive mineral inhibition (e.g., Calcium vs. Iron, Zinc vs. Copper) or presence of antinutrients.
-         - **Quantity Scaling**: Scale all penalties/bonuses based on the QUANTITY consumed. A small amount = small penalty; large amount = max penalty.
-         - **Seed Oil Penalty**: DEDUCT 6-8 points for presence of industrial seed oils (Canola, Soybean, Corn, Cottonseed, Sunflower, Vegetable Oil).
-         - **Oxalate Penalty**: DEDUCT 7-10 points for high oxalate foods (e.g. raw spinach, rhubarb, almonds, beets) without calcium pairing.
-         - **Phytic Acid Penalty**: DEDUCT 5 points for high phytic acid foods (e.g. unsoaked oats, legumes, whole grains) that block mineral uptake.
+                - **Competitive Inhibition Penalty**: You MUST deduct 5 to 15 points for any competitive mineral inhibition (e.g., Calcium vs. Iron, Zinc vs. Copper) or presence of antinutrients.
+            - **Quantity Scaling**: Scale all penalties/bonuses based on the QUANTITY consumed. A small amount = small penalty; large amount = max penalty.
+            - **Scaling Tiers**: If the antinutrient-rich food is ~0.5x a typical serving, apply ~0.5x penalty. At ~1x serving, apply baseline. At ~3x, apply ~2x penalty. At ~5x or more, apply max penalty.
+            - **Seed Oil Penalty**: DEDUCT 5-15 points for presence of industrial seed oils (Canola, Soybean, Corn, Cottonseed, Sunflower, Vegetable Oil).
+            - **Oxalate Penalty**: DEDUCT 5-15 points for high oxalate foods (e.g. raw spinach, rhubarb, almonds, beets) without calcium pairing.
+            - **Phytic Acid Penalty**: DEDUCT 5-15 points for high phytic acid foods (e.g. unsoaked oats, legumes, whole grains) that block mineral uptake.
+            - **Added Sugar Penalty**: DEDUCT 5-15 points for added sugars (e.g., sugar, cane sugar, dextrose, fructose, maltose, glucose).
+            - **Corn Syrup Penalty**: DEDUCT 5-15 points for corn syrup or high-fructose corn syrup.
+            - **Food Dye Penalty**: DEDUCT 5-15 points for artificial food dyes (e.g., Red 40, Yellow 5, Yellow 6, Blue 1, Blue 2).
+         - **Portion-Based Penalties**: For antinutrients (phytates/oxalates), scale penalties directly with portion size and list the portion used in the note.
          - **Synergy Bonus**: ADD 5-10 points for positive pairings (Vit C + Iron, Fat + Vit D/A/E/K).
          - **Bioavailability Bonus**: ADD points for highly bioavailable forms (Heme iron, egg protein, whey).
 
