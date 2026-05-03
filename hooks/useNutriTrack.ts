@@ -2,7 +2,7 @@ import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { DiaryEntry, MealType, DailyTargets, AIAnalysisResult, MicronutrientReport } from '../types';
 import { DEFAULT_TARGETS } from '../constants';
-import { analyzeDiary } from '../services/geminiService';
+import { analyzeDiary } from '../src/services/api/geminiClient';
 import { auth, db } from '@/src/services/firebase';
 
 export const useNutriTrack = (userId: string | null) => {

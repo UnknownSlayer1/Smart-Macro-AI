@@ -1,7 +1,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { DiaryEntry, MicronutrientReport, DailyTargets, NutrientData } from '../types';
-import { calculateMicronutrients } from '../services/geminiService';
+import { calculateMicronutrients } from '../src/services/api/geminiClient';
 import { MICRONUTRIENT_CONFIG } from '../constants';
 
 interface MicronutrientsModalProps {

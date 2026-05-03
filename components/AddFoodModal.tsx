@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { FoodItem, MealType, DailyTargets, DiaryEntry } from '../types';
 import { calculateMultiplier, convertAmountBetweenUnits, getDisplayUnitLabel, isMassUnit } from '../src/domain/food/portionMath';
-import { searchFoodDatabase, saveLoggedFdcId, saveFoodToCache, hydrateFoodItemDetails } from '../services/geminiService';
+import { searchFoodDatabase, hydrateFoodItemDetails } from '../src/services/api/usdaClient';
+import { saveLoggedFdcId, saveFoodToCache } from '../src/services/cache/localCache';
 import MicronutrientsModal from './MicronutrientsModal';
 import FoodSearch from './AddFood/FoodSearch';
 import FoodScanner from './AddFood/FoodScanner';

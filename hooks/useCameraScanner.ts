@@ -1,6 +1,6 @@
 
 import { useRef, useState, useEffect } from 'react';
-import { analyzeFoodImage } from '../services/geminiService';
+import { analyzeFoodImage } from '../src/services/api/geminiClient';
 import { FoodItem } from '../types';
 
 export const useCameraScanner = (onScanSuccess: (item: FoodItem) => void) => {
