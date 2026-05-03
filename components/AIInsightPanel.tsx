@@ -123,7 +123,7 @@ const AIInsightPanel: React.FC<AIInsightPanelProps> = ({ analysis, isLoading, on
 
         {analysis && !isLoading && (
           (() => {
-            const grouped = analysis.absorptionNotes.reduce<Record<string, typeof analysis.absorptionNotes>>((acc, note) => {
+            const grouped = analysis.absorptionNotes.reduce((acc: Record<string, any[]>, note) => {
               const key = note.mealName || 'Uncategorized';
               if (!acc[key]) acc[key] = [];
               acc[key].push(note);
@@ -168,13 +168,15 @@ const AIInsightPanel: React.FC<AIInsightPanelProps> = ({ analysis, isLoading, on
                 <div>
                   <h3 className="text-xs font-bold text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-2">Absorption Optimization</h3>
                   <div className="space-y-4">
-                    {Object.entries(grouped).map(([mealName, notes]) => (
+                    {Object.entries(grouped).map(([mealName, rawNotes]) => {
+                      const notes = rawNotes as any[];
+                      return (
                       <div key={mealName} className="space-y-2">
                         <div className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wide">
                           {mealName}
                         </div>
                         <ul className="space-y-2">
-                          {notes.map((note, idx) => {
+                          {notes.map((note: any, idx: number) => {
                             const styles = impactStyles[note.impact] || impactStyles.warning;
                             const cleanText = stripMealPrefix(note.text);
                             return (
@@ -189,7 +191,8 @@ const AIInsightPanel: React.FC<AIInsightPanelProps> = ({ analysis, isLoading, on
                           })}
                         </ul>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>

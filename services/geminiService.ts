@@ -160,14 +160,12 @@ const fetchFoodDetail = async (fdcId: number): Promise<USDAFood | null> => {
         // USDA detail endpoint is /food/{fdcId}; without /food we lose portion metadata and fall back to 100 g.
         const resp = await fetch(`${base}/food/${fdcId}?api_key=${USDA_API_KEY}`);
         if (!resp.ok) {
-            detailCache.set(fdcId, null);
             return null;
         }
         const data = await resp.json();
         detailCache.set(fdcId, data);
         return data;
     } catch {
-        detailCache.set(fdcId, null);
         return null;
     }
 };

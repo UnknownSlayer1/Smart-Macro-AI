@@ -16,7 +16,7 @@ export const useNutriTrack = (userId: string | null) => {
 
   // AI & Cache State
   const [aiResults, setAiResults] = useState<Record<string, Record<string, AIAnalysisResult>>>({});
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isAnalyzing, setIsAnalyzing] = useState<Record<string, boolean>>({});
   const [aiError, setAiError] = useState<string | null>(null);
 
   // Micro Data Cache
@@ -193,7 +193,7 @@ export const useNutriTrack = (userId: string | null) => {
       return;
     }
 
-    setIsAnalyzing(true);
+    setIsAnalyzing(prev => ({ ...prev, [dateKey]: true }));
     setAiError(null);
 
     try {
@@ -213,7 +213,7 @@ export const useNutriTrack = (userId: string | null) => {
       setAiError("An error occurred during analysis.");
       console.error(e);
     } finally {
-      setIsAnalyzing(false);
+      setIsAnalyzing(prev => ({ ...prev, [dateKey]: false }));
     }
   };
 
@@ -232,7 +232,7 @@ export const useNutriTrack = (userId: string | null) => {
     dailyTargets,
     setDailyTargets,
     aiResults,
-    isAnalyzing,
+    isAnalyzing: !!isAnalyzing[dateKey],
     aiError,
     microResults,
     changeDate,
