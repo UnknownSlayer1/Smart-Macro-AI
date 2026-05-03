@@ -1,4 +1,4 @@
-import { FoodItem } from '../../types';
+import { FoodItem } from '../../../types';
 
 export const isMassUnit = (unit: string) => ['g', 'oz', 'lb', 'ml'].includes(unit);
 
@@ -35,10 +35,16 @@ export const convertAmountBetweenUnits = (
 export const calculateMultiplier = (food: FoodItem | null, unit: string, amount: number) => {
     if (!food) return 1;
     if (unit === 'serving') return amount;
+    
     const gramsPerUnit = getGramsPerUnit(food, unit);
-    if (gramsPerUnit === 0) return 0;
-    const totalGrams = amount * gramsPerUnit;
+    
+    // If we have no weight data for this unit, fallback to treating it as 1 serving = 1 unit.
+    // This prevents zeroing out all macros when an alternate serving lacks weight data.
+    if (gramsPerUnit <= 0) return amount;
+    
     const baseGrams = food.servingWeight || 100;
+    const totalGrams = amount * gramsPerUnit;
+    
     return totalGrams / baseGrams;
 };
 

@@ -113,7 +113,11 @@ export const useNutriTrack = (userId: string | null) => {
       }
     };
 
-    syncRemote();
+    const timeoutId = setTimeout(() => {
+      syncRemote();
+    }, 1000);
+
+    return () => clearTimeout(timeoutId);
   }, [diaryData, dailyTargets, userDocRef, userId, isRemoteReady]);
 
   const invalidateCache = useCallback(() => {

@@ -57,6 +57,7 @@ const App: React.FC = () => {
   // AI Modal State
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [activeScope, setActiveScope] = useState<string>('Full Day');
+  const [sidebarScope, setSidebarScope] = useState<string>('Full Day');
 
   // Theme State
   const [isDarkMode, setIsDarkMode] = useState(true);
@@ -86,7 +87,7 @@ const App: React.FC = () => {
   };
 
   const currentAiResult = aiResults[dateKey]?.[activeScope] || null;
-  const desktopSidebarResult = aiResults[dateKey]?.['Full Day'] || null;
+  const desktopSidebarResult = aiResults[dateKey]?.[sidebarScope] || null;
   const currentMicroReport = microResults[dateKey] || null;
 
   const openAddModal = (meal: MealType) => {
@@ -239,11 +240,14 @@ const App: React.FC = () => {
             <div className="sticky top-24 space-y-6">
               <AIInsightPanel
                 analysis={desktopSidebarResult}
-                isLoading={isAnalyzing && activeScope === 'Full Day'}
-                onAnalyze={handleAIAnalysis}
+                isLoading={isAnalyzing}
+                onAnalyze={(scope) => {
+                  setSidebarScope(scope);
+                  handleAIAnalysis(scope);
+                }}
                 hasItems={diary.length > 0}
                 error={aiError}
-                defaultScope="Full Day"
+                defaultScope={sidebarScope}
               />
             </div>
           </div>
