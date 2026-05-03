@@ -1,5 +1,4 @@
-
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { DiaryEntry, MealType, DailyTargets, AIAnalysisResult, MicronutrientReport } from '../types';
 import { DEFAULT_TARGETS } from '../constants';
@@ -12,7 +11,11 @@ export const useNutriTrack = (userId: string | null) => {
   // Data State
   const [diaryData, setDiaryData] = useState<Record<string, DiaryEntry[]>>({});
   const [dailyTargets, setDailyTargets] = useState<DailyTargets>(DEFAULT_TARGETS);
+  const [legacyDiaryData, setLegacyDiaryData] = useState<Record<string, DiaryEntry[]>>({});
   const [isRemoteReady, setIsRemoteReady] = useState(false);
+  
+  // Track which dates have been loaded from Firestore to prevent overwriting un-loaded days
+  const loadedDates = useRef<Set<string>>(new Set());
 
   // AI & Cache State
   const [aiResults, setAiResults] = useState<Record<string, Record<string, AIAnalysisResult>>>({});
@@ -47,19 +50,15 @@ export const useNutriTrack = (userId: string | null) => {
     return userId ? doc(db, 'users', userId) : null;
   }, [userId]);
 
+  // 1. Fetch User Settings & Legacy Data on Mount
   useEffect(() => {
     if (!userId || !userDocRef) {
-      setDiaryData({});
       setDailyTargets(DEFAULT_TARGETS);
-      setAiResults({});
-      setMicroResults({});
-      setIsRemoteReady(false);
+      setLegacyDiaryData({});
       return;
     }
 
-    let isCancelled = false;
-    const loadRemote = async () => {
-      setIsRemoteReady(false);
+    const loadUserDoc = async () => {
       try {
         const snapshot = await getDoc(userDocRef);
         if (snapshot.exists()) {
@@ -68,48 +67,80 @@ export const useNutriTrack = (userId: string | null) => {
             dailyTargets?: DailyTargets;
             email?: string;
           };
-
-          // Self-healing: Ensure email exists in Firestore
+          setDailyTargets(data.dailyTargets ?? DEFAULT_TARGETS);
+          if (data.diaryData) {
+            setLegacyDiaryData(data.diaryData);
+          }
           if (!data.email && auth.currentUser?.email) {
-            setDoc(userDocRef, { email: auth.currentUser.email }, { merge: true })
-              .catch(err => console.error('Failed to auto-patch email:', err));
+            setDoc(userDocRef, { email: auth.currentUser.email }, { merge: true }).catch(console.error);
           }
-
-          if (!isCancelled) {
-            setDiaryData(data.diaryData ?? {});
-            setDailyTargets(data.dailyTargets ?? DEFAULT_TARGETS);
-          }
-        } else if (!isCancelled) {
-          setDiaryData({});
-          setDailyTargets(DEFAULT_TARGETS);
         }
       } catch (err) {
-        console.error('Failed to load diary from Firestore:', err);
-      } finally {
-        if (!isCancelled) {
-          setIsRemoteReady(true);
+        console.error('Failed to load user doc:', err);
+      }
+    };
+    loadUserDoc();
+  }, [userId, userDocRef]);
+
+  // 2. Fetch specific date diary (Subcollection)
+  useEffect(() => {
+    if (!userId || !userDocRef) return;
+
+    if (loadedDates.current.has(dateKey)) {
+      setIsRemoteReady(true);
+      return;
+    }
+
+    let isCancelled = false;
+    const loadDate = async () => {
+      setIsRemoteReady(false);
+      try {
+        const diaryDocRef = doc(db, 'users', userId, 'diary', dateKey);
+        const snapshot = await getDoc(diaryDocRef);
+
+        let entries: DiaryEntry[] = [];
+        if (snapshot.exists() && snapshot.data().entries) {
+          entries = snapshot.data().entries;
+        } else if (legacyDiaryData[dateKey]) {
+          entries = legacyDiaryData[dateKey];
+          // Auto-migrate legacy data to subcollection
+          setDoc(diaryDocRef, { entries }, { merge: true }).catch(console.error);
         }
+
+        if (!isCancelled) {
+          setDiaryData(prev => ({ ...prev, [dateKey]: entries }));
+          loadedDates.current.add(dateKey);
+        }
+      } catch (err) {
+        console.error('Failed to load date diary:', err);
+      } finally {
+        if (!isCancelled) setIsRemoteReady(true);
       }
     };
 
-    loadRemote();
+    loadDate();
 
-    return () => {
-      isCancelled = true;
-    };
-  }, [userId, userDocRef]);
+    return () => { isCancelled = true; };
+  }, [userId, dateKey, userDocRef, legacyDiaryData]);
 
+  // 3. Sync changes back to Firestore
   useEffect(() => {
     if (!userDocRef || !userId || !isRemoteReady) return;
 
     const syncRemote = async () => {
       try {
-        await setDoc(userDocRef, {
-          diaryData,
-          dailyTargets,
-        }, { merge: true });
+        // Sync targets
+        await setDoc(userDocRef, { dailyTargets }, { merge: true });
+
+        // Sync ONLY the dates we have actively loaded/modified
+        for (const dKey of Array.from(loadedDates.current)) {
+          if (diaryData[dKey] !== undefined) {
+            const diaryDocRef = doc(db, 'users', userId as string, 'diary', dKey as string);
+            await setDoc(diaryDocRef, { entries: diaryData[dKey] }, { merge: true });
+          }
+        }
       } catch (err) {
-        console.error('Failed to sync diary to Firestore:', err);
+        console.error('Failed to sync to Firestore:', err);
       }
     };
 
