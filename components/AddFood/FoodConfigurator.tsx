@@ -27,6 +27,25 @@ const cleanServingLabel = (label?: string) => {
     .trim();
 };
 
+const getStandardServingDisplay = (food: FoodItem) => {
+  const baseLabel = cleanServingLabel(food.servingSize);
+  if (!food.servingWeight) return baseLabel || '1 Serving';
+  
+  const labelLower = baseLabel.toLowerCase();
+  const weightStr = Math.round(food.servingWeight).toString();
+  const exactWeightStr = food.servingWeight.toString();
+  
+  const hasGrams = labelLower.includes(' g') || labelLower.includes('g ') || labelLower.endsWith('g') || labelLower.includes('gram') || labelLower.includes('ml');
+  const hasWeight = labelLower.includes(weightStr) || labelLower.includes(exactWeightStr);
+  
+  if (baseLabel && hasGrams && hasWeight) {
+    return baseLabel;
+  }
+  
+  const weightSuffix = `(${food.servingWeight}g)`;
+  return baseLabel ? `${baseLabel} ${weightSuffix}` : weightSuffix;
+};
+
 const renderSourceBadge = (source?: string) => {
   if (source === 'USDA') return <span className="text-[10px] font-bold text-blue-700 bg-blue-50 dark:bg-blue-900/40 px-1.5 py-0.5 rounded border border-blue-100 dark:border-blue-800 ml-2">USDA</span>;
   if (source === 'Branded') return <span className="text-[10px] font-bold text-gray-600 bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded ml-2">BRAND</span>;
@@ -74,7 +93,7 @@ const FoodConfigurator: React.FC<FoodConfiguratorProps> = ({
           </button>
         </div>
         <p className="text-sm text-gray-500 dark:text-gray-400 mt-2">
-          Standard Serving: {cleanServingLabel(selectedFood.servingSize)}
+          Standard Serving: {getStandardServingDisplay(selectedFood)}
         </p>
         {isHydratingSelection && (
           <p className="text-xs text-emerald-500 dark:text-emerald-400 mt-1">Refining USDA serving details...</p>

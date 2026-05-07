@@ -259,8 +259,19 @@ const AddFoodModal: React.FC<AddFoodModalProps> = ({ isOpen, onClose, onAdd, onU
     if (numericAmount > 0 && selectedFood) {
       if (oldIsMass || newIsMass) {
         // Perform mass conversion
-        const converted = convertAmountBetweenUnits(selectedFood, numericAmount, unit, newUnit);
+        let converted = convertAmountBetweenUnits(selectedFood, numericAmount, unit, newUnit);
         if (converted !== null) {
+          // Snap to nearest integer if the relative difference is very small
+          // This elegantly fixes round-trip precision drift (e.g. 100g -> 3.53oz -> 100.07g -> 100g)
+          const nearestInt = Math.round(converted);
+          if (nearestInt > 0) {
+            const relDiff = Math.abs(nearestInt - converted) / converted;
+            if ((newUnit === 'g' || newUnit === 'ml') && relDiff < 0.01) {
+              converted = nearestInt;
+            } else if (relDiff < 0.002) {
+              converted = nearestInt;
+            }
+          }
           setAmount(parseFloat(converted.toFixed(2)).toString());
         }
       }
