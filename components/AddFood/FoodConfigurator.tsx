@@ -80,7 +80,7 @@ const FoodConfigurator: React.FC<FoodConfiguratorProps> = ({
               {selectedFood.name}
               {renderSourceBadge(selectedFood.source)}
             </h2>
-            {selectedFood.brand && selectedFood.source !== 'USDA' && (
+            {selectedFood.brand && selectedFood.brand !== 'USDA' && selectedFood.brand !== 'Commercial' && (
               <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide mt-1">{selectedFood.brand}</span>
             )}
           </div>
@@ -120,10 +120,23 @@ const FoodConfigurator: React.FC<FoodConfiguratorProps> = ({
               onChange={handleUnitChange}
               className="w-full px-4 py-3 bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none text-gray-900 dark:text-white appearance-none"
             >
-              <option value="serving">{cleanServingLabel(selectedFood.servingSize)}</option>
-              {selectedFood.altServings?.map((alt, idx) => (
-                <option key={idx} value={`alt_${idx}`}>{alt.servingName}</option>
-              ))}
+              <option value="serving">{getStandardServingDisplay(selectedFood)}</option>
+              {selectedFood.altServings?.map((alt, idx) => {
+                const defaultLabel = cleanServingLabel(selectedFood.servingSize) || 'Serving';
+                const altClean = cleanServingLabel(alt.servingName).toLowerCase().trim();
+                const defaultClean = defaultLabel.toLowerCase().trim();
+                
+                if (
+                  altClean === defaultClean || 
+                  altClean === `1 ${defaultClean}` || 
+                  defaultClean === `1 ${altClean}` ||
+                  altClean === 'serving' || 
+                  alt.servingName.toLowerCase().trim() === 'serving'
+                ) {
+                  return null;
+                }
+                return <option key={idx} value={`alt_${idx}`}>{alt.servingName}</option>;
+              })}
               {selectedFood.servingWeight && (
                 <>
                   <option disabled>──────────</option>

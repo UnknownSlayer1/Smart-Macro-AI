@@ -9,6 +9,7 @@ import AIAnalysisModal from './components/AIAnalysisModal';
 import MicronutrientsModal from './components/MicronutrientsModal';
 import SettingsModal from './components/SettingsModal';
 import TopSourcesModal from './components/TopSourcesModal';
+import PremiumModal from './components/PremiumModal';
 import Header from './components/Header';
 import NutritionSummary from './components/NutritionSummary';
 import AuthPage from './components/AuthPage';
@@ -38,7 +39,8 @@ const App: React.FC = () => {
     removeFood,
     clearDiary,
     handleAIAnalysis,
-    handleMicroDataFetched
+    handleMicroDataFetched,
+    isPremium
   } = useNutriTrack(user?.uid || null);
 
   // UI State
@@ -53,6 +55,46 @@ const App: React.FC = () => {
 
   // Clear Diary Confirmation State
   const [isClearConfirmationOpen, setIsClearConfirmationOpen] = useState(false);
+
+  // Premium Modal State
+  const [isPremiumModalOpen, setIsPremiumModalOpen] = useState(false);
+  const [premiumFeatureName, setPremiumFeatureName] = useState('');
+
+  // AI Query Count State (Free Tier Limit)
+  const [aiQueryCount, setAiQueryCount] = useState(() => {
+    return parseInt(localStorage.getItem('smartmacro_ai_queries') || '0', 10);
+  });
+
+  const handlePremiumGate = (featureName: string, action: () => void) => {
+    if (isPremium) {
+      action();
+    } else {
+      setPremiumFeatureName(featureName);
+      setIsPremiumModalOpen(true);
+    }
+  };
+
+  const handleAIAnalysisWithLimit = (scope: string) => {
+    const existingResult = aiResults[dateKey]?.[scope];
+    
+    if (!existingResult) {
+      // If it's a new query and user is not premium, check limits
+      if (!isPremium && aiQueryCount >= 3) {
+        setPremiumFeatureName('Unlimited AI Insights');
+        setIsPremiumModalOpen(true);
+        return;
+      }
+
+      // Increment query count for free users
+      if (!isPremium) {
+        const newCount = aiQueryCount + 1;
+        setAiQueryCount(newCount);
+        localStorage.setItem('smartmacro_ai_queries', newCount.toString());
+      }
+      
+      handleAIAnalysis(scope);
+    }
+  };
 
   // AI Modal State
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
@@ -105,11 +147,7 @@ const App: React.FC = () => {
   const openAiModal = (scope: string) => {
     setActiveScope(scope);
     setIsAiModalOpen(true);
-
-    const existingResult = aiResults[dateKey]?.[scope];
-    if (!existingResult) {
-      handleAIAnalysis(scope);
-    }
+    handleAIAnalysisWithLimit(scope);
   };
 
   const handleMacroClick = (macro: 'protein' | 'carbs' | 'fat') => {
@@ -166,7 +204,7 @@ const App: React.FC = () => {
               onMacroClick={handleMacroClick}
               onOpenAiReport={() => openAiModal('Full Day')}
               onOpenSettings={() => setIsSettingsOpen(true)}
-              onOpenMicros={() => setIsMicroModalOpen(true)}
+              onOpenMicros={() => handlePremiumGate('Detailed Micronutrient Reports', () => setIsMicroModalOpen(true))}
               onClearDiary={() => setIsClearConfirmationOpen(true)}
             />
 
@@ -243,7 +281,7 @@ const App: React.FC = () => {
                 isLoading={isAnalyzing}
                 onAnalyze={(scope) => {
                   setSidebarScope(scope);
-                  handleAIAnalysis(scope);
+                  handleAIAnalysisWithLimit(scope);
                 }}
                 hasItems={diary.length > 0}
                 error={aiError}
@@ -261,7 +299,7 @@ const App: React.FC = () => {
         onClose={() => setIsAiModalOpen(false)}
         analysis={currentAiResult}
         isLoading={isAnalyzing}
-        onAnalyze={handleAIAnalysis}
+        onAnalyze={handleAIAnalysisWithLimit}
         hasItems={diary.length > 0}
         error={aiError}
         defaultScope={activeScope}
@@ -300,6 +338,12 @@ const App: React.FC = () => {
         onUpdateTargets={setDailyTargets}
         currentMacros={totals}
         currentMicros={currentMicroReport}
+      />
+
+      <PremiumModal
+        isOpen={isPremiumModalOpen}
+        onClose={() => setIsPremiumModalOpen(false)}
+        featureName={premiumFeatureName}
       />
 
       {/* Clear Diary Confirmation Modal */}

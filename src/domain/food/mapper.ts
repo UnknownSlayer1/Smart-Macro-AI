@@ -30,6 +30,11 @@ export interface USDAFood {
         portionDescription?: string;
         amount?: number;
     }[];
+    foodMeasures?: {
+        disseminationText?: string;
+        modifier?: string;
+        gramWeight: number;
+    }[];
 }
 
 export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
@@ -55,10 +60,17 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         return 0;
     };
 
+    const normalizedPortions = item.foodPortions || item.foodMeasures?.map(m => ({
+        gramWeight: m.gramWeight,
+        modifier: m.modifier || m.disseminationText,
+        portionDescription: m.disseminationText,
+        amount: 1
+    })) || [];
+
     // Pick the most descriptive portion: size (jumbo/large/medium/small), then diameter, then description, then non-gram modifiers
-    const pickPortion = (portions?: USDAFood['foodPortions']) => {
+    const pickPortion = (portions: typeof normalizedPortions) => {
         if (!portions || portions.length === 0) return undefined;
-        type USDAPortion = NonNullable<USDAFood['foodPortions']>[number];
+        type USDAPortion = typeof portions[number];
 
         const isGramOnly = (p: USDAPortion) => {
             const desc = (p.portionDescription || '').trim().toLowerCase();
@@ -138,8 +150,8 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         }
 
         // If no explicit weight in servingSize, check if USDA provided portion data (common fallback)
-        if (calculatedWeight === 0 && item.foodPortions && item.foodPortions.length > 0) {
-            const portion = pickPortion(item.foodPortions);
+        if (calculatedWeight === 0 && normalizedPortions.length > 0) {
+            const portion = pickPortion(normalizedPortions);
             if (portion) {
                 calculatedWeight = portion.gramWeight;
                 if (!item.householdServingFullText && !item.servingSizeUnit) {
@@ -164,7 +176,7 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
 
     } else if (isPer100g) {
         // Foundation/Legacy foods: Use foodPortions to find a "normal" serving
-        const portion = pickPortion(item.foodPortions);
+        const portion = pickPortion(normalizedPortions);
         if (portion) {
             servingWeight = portion.gramWeight;
             if (portion.portionDescription) {
@@ -262,8 +274,8 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         pushAltServing(item.householdServingFullText, servingWeight);
     }
 
-    if (item.foodPortions) {
-        item.foodPortions.forEach(p => {
+    if (normalizedPortions.length > 0) {
+        normalizedPortions.forEach(p => {
             const desc = (p.portionDescription || '').trim();
             const mod = (p.modifier || '').trim();
             const descIsWeightOnly = desc ? isWeightOnly(desc) : false;

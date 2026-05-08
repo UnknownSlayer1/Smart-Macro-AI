@@ -13,6 +13,7 @@ export const useNutriTrack = (userId: string | null) => {
   const [dailyTargets, setDailyTargets] = useState<DailyTargets>(DEFAULT_TARGETS);
   const [legacyDiaryData, setLegacyDiaryData] = useState<Record<string, DiaryEntry[]>>({});
   const [isRemoteReady, setIsRemoteReady] = useState(false);
+  const [isPremium, setIsPremium] = useState(false);
   
   // Track which dates have been loaded from Firestore to prevent overwriting un-loaded days
   const loadedDates = useRef<Set<string>>(new Set());
@@ -66,6 +67,7 @@ export const useNutriTrack = (userId: string | null) => {
             diaryData?: Record<string, DiaryEntry[]>;
             dailyTargets?: DailyTargets;
             email?: string;
+            subscriptionStatus?: string;
           };
           setDailyTargets(data.dailyTargets ?? DEFAULT_TARGETS);
           if (data.diaryData) {
@@ -74,6 +76,7 @@ export const useNutriTrack = (userId: string | null) => {
           if (!data.email && auth.currentUser?.email) {
             setDoc(userDocRef, { email: auth.currentUser.email }, { merge: true }).catch(console.error);
           }
+          setIsPremium(data.subscriptionStatus === 'active');
         }
       } catch (err) {
         console.error('Failed to load user doc:', err);
@@ -272,6 +275,7 @@ export const useNutriTrack = (userId: string | null) => {
     removeFood,
     clearDiary,
     handleAIAnalysis,
-    handleMicroDataFetched
+    handleMicroDataFetched,
+    isPremium
   };
 };

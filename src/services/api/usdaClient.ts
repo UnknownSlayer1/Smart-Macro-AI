@@ -78,11 +78,51 @@ const fetchFoodDetail = async (fdcId: number): Promise<USDAFood | null> => {
         const base = USDA_API_URL.replace('/foods/search', '');
         const resp = await fetch(`${base}/food/${fdcId}?api_key=${USDA_API_KEY}`);
         if (!resp.ok) {
+            // Cache the failure so we don't retry repeatedly
+            detailCache.set(fdcId, null as any);
             return null;
         }
         const data = await resp.json();
         detailCache.set(fdcId, data);
         return data;
+    } catch {
+        return null;
+    }
+};
+
+/**
+ * For Foundation items whose detail endpoint returns 404 (common for newer fdcIds),
+ * search for an SR Legacy equivalent that typically has full portion data.
+ */
+const findSRLegacyFallback = async (foodName: string): Promise<USDAFood | null> => {
+    if (!USDA_API_KEY) return null;
+    try {
+        // Extract core food terms, stripping qualifiers like "Grade A, Large"
+        const cleanName = foodName
+            .replace(/,?\s*(Grade\s+\w+|Large|Medium|Small|Extra\s+Large|Jumbo)/gi, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+        // If the name doesn't mention a cooking/processing method, assume raw/fresh
+        const cookingKeywords = /\b(raw|fresh|cooked|fried|boiled|scrambled|poached|baked|roasted|grilled|dried|powdered|frozen|canned|smoked|steamed|sauteed|braised)\b/i;
+        const searchQuery = cookingKeywords.test(cleanName) ? cleanName : `${cleanName} raw fresh`;
+
+        const resp = await fetch(
+            `${USDA_API_URL}?api_key=${USDA_API_KEY}&query=${encodeURIComponent(searchQuery)}&pageSize=5&dataType=SR%20Legacy`
+        );
+        if (!resp.ok) return null;
+        const data = await resp.json();
+        const foods = data.foods as USDAFood[];
+        if (!foods || foods.length === 0) return null;
+
+        // Find the best SR Legacy match and fetch its details
+        for (const f of foods) {
+            const detail = await fetchFoodDetail(f.fdcId);
+            if (detail && detail.foodPortions && detail.foodPortions.length > 0) {
+                return detail;
+            }
+        }
+        return null;
     } catch {
         return null;
     }
@@ -151,12 +191,35 @@ export const hydrateFoodItemDetails = async (food: FoodItem): Promise<FoodItem> 
         return food;
     }
 
-    const detailed = await withTimeout(fetchFoodDetail(fdcId), 2500);
-    if (!detailed) {
-        return food;
+    const detailed = await withTimeout(fetchFoodDetail(fdcId), 6000);
+
+    // If detail fetch succeeded and has portion data, use it directly
+    if (detailed && detailed.foodPortions && detailed.foodPortions.length > 0) {
+        return mapUSDAResponseToFoodItem(detailed);
     }
 
-    return mapUSDAResponseToFoodItem(detailed);
+    // If detail fetch failed (404) or returned no portions,
+    // try to find an SR Legacy equivalent that has portion data
+    const fallback = await withTimeout(findSRLegacyFallback(food.name), 6000);
+    if (fallback) {
+        // Use the original item's nutrients but graft on the SR Legacy portion data
+        const source = detailed || fallback;
+        const merged: USDAFood = {
+            ...source,
+            fdcId: fdcId,
+            description: food.name,
+            dataType: source.dataType,
+            foodPortions: fallback.foodPortions,
+        };
+        return mapUSDAResponseToFoodItem(merged);
+    }
+
+    // Last resort: use whatever we have
+    if (detailed) {
+        return mapUSDAResponseToFoodItem(detailed);
+    }
+
+    return food;
 };
 
 export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => {
@@ -210,7 +273,7 @@ export const searchFoodDatabase = async (query: string): Promise<FoodItem[]> => 
 
                 if (heavyRequestCount < MAX_HEAVY_REQUESTS) {
                     heavyRequestCount++;
-                    const detail = await withTimeout(fetchFoodDetail(f.fdcId), 1200);
+                    const detail = await withTimeout(fetchFoodDetail(f.fdcId), 2000);
                     return detail || f;
                 }
 
