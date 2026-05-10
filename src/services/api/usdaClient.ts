@@ -175,10 +175,19 @@ const scoreFood = (f: USDAFood, query: string) => {
     let wholeBoost = 0;
     if (q.includes('egg') && desc.includes('whole')) wholeBoost = 1;
 
+    // Massive boost if the user explicitly searches for the brand
+    let brandBoost = 0;
+    const brandStr = `${f.brandName || ''} ${f.brandOwner || ''}`.toLowerCase();
+    if (dt === 'branded' && brandStr) {
+        if (tokens.some(t => brandStr.includes(t) && t.length > 2)) {
+            brandBoost = 15; // Overcome the penalty for branded items vs foundation (1 vs 10)
+        }
+    }
+
     const logged = getLoggedFdcIds();
     const userBoost = logged.has(f.fdcId.toString()) ? 3 : 0;
 
-    return rank + Math.max(exact, smartExact) + prefix + tokenScore + partialScore + wholeBoost + userBoost;
+    return rank + Math.max(exact, smartExact) + prefix + tokenScore + partialScore + wholeBoost + brandBoost + userBoost;
 };
 
 export const hydrateFoodItemDetails = async (food: FoodItem): Promise<FoodItem> => {

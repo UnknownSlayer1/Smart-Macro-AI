@@ -5,6 +5,7 @@ export interface USDAFood {
     fdcId: number;
     description: string;
     brandOwner?: string;
+    brandName?: string;
     dataType: string;
     foodNutrients: {
         nutrientId?: number;
@@ -306,7 +307,8 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
 
     // For branded items without a clear brand owner, append "(Branded)" to name for clarity
     let displayName = item.description;
-    const isBrandedNoBrand = dataTypeLower === 'branded' && (!item.brandOwner || String(item.brandOwner || '').trim() === '');
+    const actualBrand = item.brandName || item.brandOwner;
+    const isBrandedNoBrand = dataTypeLower === 'branded' && (!actualBrand || String(actualBrand || '').trim() === '');
     if (isBrandedNoBrand) {
         displayName = `${item.description} (Commercial)`;
     }
@@ -320,7 +322,7 @@ export const mapUSDAResponseToFoodItem = (item: USDAFood): FoodItem => {
         fat: parseFloat(fat.toFixed(1)),
         servingSize,
         servingWeight,
-        brand: item.brandOwner || (dataTypeLower === 'branded' ? 'Commercial' : 'USDA'),
+        brand: actualBrand || (dataTypeLower === 'branded' ? 'Commercial' : 'USDA'),
         source: 'USDA',
         fdcId: item.fdcId.toString(),
         altServings: altServings.length > 0 ? altServings : undefined,
