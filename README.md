@@ -1,20 +1,33 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="[historical attachment link omitted]" />
-</div>
+# Smart Macro AI
 
-# Run and deploy your AI Studio app
+Precision nutrition tracking. Log meals, track macros and micronutrients against your own targets, and get Gemini AI analysis of your day or a single meal.
 
-This contains everything you need to run your app locally.
+Live app: https://smart-macro-ai-v1.vercel.app/
 
-View your app in AI Studio: [historical demo link omitted]
+## Features
 
-## Run Locally
+- Food diary by meal: breakfast, lunch, dinner, and snacks, with add, edit, and remove, plus date navigation
+- Daily macro targets you can customize, with a nutrition summary and top food sources for each macro
+- Gemini AI analysis for a full day or a single meal, and detailed micronutrient reports
+- Accounts with Firebase Auth, and per-user diary and targets synced to Cloud Firestore, so your data follows you across devices
+- Dark mode
+- Premium: free accounts get 3 AI analyses; Premium unlocks unlimited AI insights and full micronutrient reports, with checkout via Stripe
 
-**Prerequisites:**  Node.js
+## Tech stack
 
+- React 19, TypeScript, Vite, Tailwind CSS
+- Firebase Auth, Cloud Firestore, Cloud Functions
+- Google Gemini API for nutrition analysis
+- Stripe for Premium checkout
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+## Data model
+
+- `users/{uid}` holds daily targets and subscription status
+- `users/{uid}/diary/{YYYY-MM-DD}` holds that day's entries
+
+## Run locally
+
+1. `npm install`
+2. Add your Firebase web config values and a Gemini API key to `.env.local`
+3. `npm run dev`
+4. `npm run build` for a production build
