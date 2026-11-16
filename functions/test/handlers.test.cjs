@@ -23,7 +23,7 @@ function response() {
 }
 test('unsigned Stripe requests are rejected', async () => {
   const res = response();
-  await api.stripeWebhook.run({ method: 'POST', headers: {}, rawBody: Buffer.from('{}') }, res);
+  await api.stripeWebhook({ method: 'POST', headers: {}, rawBody: Buffer.from('{}') }, res);
   assert.equal(res.statusCode, 400);
 });
 test('Stripe verifies the exact raw body and accepts valid signed unrelated events', async () => {
@@ -33,9 +33,9 @@ test('Stripe verifies the exact raw body and accepts valid signed unrelated even
   const payload = JSON.stringify({ id: 'evt_unit', type: 'account.updated', data: { object: {} } });
   const signature = stripe.webhooks.generateTestHeaderString({ payload, secret: process.env.STRIPE_WEBHOOK_SECRET });
   const good = response();
-  await api.stripeWebhook.run({ method: 'POST', headers: { 'stripe-signature': signature }, rawBody: Buffer.from(payload) }, good);
+  await api.stripeWebhook({ method: 'POST', headers: { 'stripe-signature': signature }, rawBody: Buffer.from(payload) }, good);
   assert.equal(good.statusCode, 200);
   const bad = response();
-  await api.stripeWebhook.run({ method: 'POST', headers: { 'stripe-signature': signature }, rawBody: Buffer.from(payload + ' ') }, bad);
+  await api.stripeWebhook({ method: 'POST', headers: { 'stripe-signature': signature }, rawBody: Buffer.from(payload + ' ') }, bad);
   assert.equal(bad.statusCode, 400);
 });
