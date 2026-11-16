@@ -60,6 +60,10 @@ const App: React.FC = () => {
   const [isPremiumModalOpen, setIsPremiumModalOpen] = useState(false);
   const [premiumFeatureName, setPremiumFeatureName] = useState('');
 
+  useEffect(() => {
+    if (isPremium) setIsPremiumModalOpen(false);
+  }, [isPremium]);
+
   const handlePremiumGate = (featureName: string, action: () => void) => {
     if (isPremium) {
       action();
@@ -311,6 +315,7 @@ const App: React.FC = () => {
 
       <SettingsModal
         isOpen={isSettingsOpen}
+        isPremium={isPremium}
         onClose={() => setIsSettingsOpen(false)}
         targets={dailyTargets}
         onUpdateTargets={setDailyTargets}
