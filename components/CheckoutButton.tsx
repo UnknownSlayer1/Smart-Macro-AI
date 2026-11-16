@@ -1,9 +1,6 @@
 import React, { useState } from 'react';
-import { loadStripe } from '@stripe/stripe-js';
 import { httpsCallable } from 'firebase/functions';
 import { functions } from '../src/services/firebase';
-
-const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY as string);
 
 interface CheckoutButtonProps {
   className?: string;

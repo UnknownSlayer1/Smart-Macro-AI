@@ -1,5 +1,5 @@
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, onSnapshot } from 'firebase/firestore';
 import { DiaryEntry, MealType, DailyTargets, AIAnalysisResult, MicronutrientReport } from '../types';
 import { DEFAULT_TARGETS } from '../constants';
 import { analyzeDiary } from '../src/services/api/geminiClient';
@@ -56,12 +56,13 @@ export const useNutriTrack = (userId: string | null) => {
     if (!userId || !userDocRef) {
       setDailyTargets(DEFAULT_TARGETS);
       setLegacyDiaryData({});
+      setIsPremium(false);
       return;
     }
 
-    const loadUserDoc = async () => {
+    setIsPremium(false);
+    return onSnapshot(userDocRef, snapshot => {
       try {
-        const snapshot = await getDoc(userDocRef);
         if (snapshot.exists()) {
           const data = snapshot.data() as {
             diaryData?: Record<string, DiaryEntry[]>;
@@ -76,13 +77,12 @@ export const useNutriTrack = (userId: string | null) => {
           if (!data.email && auth.currentUser?.email) {
             setDoc(userDocRef, { email: auth.currentUser.email }, { merge: true }).catch(console.error);
           }
-          setIsPremium(data.subscriptionStatus === 'active');
+          setIsPremium(data.subscriptionStatus === 'active' || data.subscriptionStatus === 'trialing');
         }
       } catch (err) {
         console.error('Failed to load user doc:', err);
       }
-    };
-    loadUserDoc();
+    }, () => setIsPremium(false));
   }, [userId, userDocRef]);
 
   // 2. Fetch specific date diary (Subcollection)
@@ -244,7 +244,7 @@ export const useNutriTrack = (userId: string | null) => {
         setAiError("Unable to generate analysis. Please try again.");
       }
     } catch (e) {
-      setAiError("An error occurred during analysis.");
+      setAiError(e instanceof Error ? e.message : "An error occurred during analysis.");
       console.error(e);
     } finally {
       setIsAnalyzing(prev => ({ ...prev, [dateKey]: false }));

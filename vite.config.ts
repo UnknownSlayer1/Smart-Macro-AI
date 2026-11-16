@@ -20,6 +20,7 @@ export default defineConfig(({ mode }) => {
     // Use root base so Vercel serves public assets at '/'
     base: '/',
     envDir,
+    envPrefix: ['VITE_FIREBASE_', 'VITE_USDA_API_KEY', 'VITE_USE_FIREBASE_EMULATORS'],
     server: {
       port: 3000,
       host: '0.0.0.0',

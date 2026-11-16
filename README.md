@@ -28,6 +28,8 @@ Live app: https://smart-macro-ai-v1.vercel.app/
 ## Run locally
 
 1. `npm install`
-2. Add your Firebase web config values and a Gemini API key to `.env.local`
+2. Copy `.env.example` to `.env.local` and add your public Firebase web configuration. Gemini and Stripe secrets belong only in Firebase Secret Manager.
 3. `npm run dev`
-4. `npm run build` for a production build
+4. `npm run build` tests the backend, builds the frontend and checks browser output for secrets.
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) to configure secrets and deploy the Firebase backend before releasing the frontend.

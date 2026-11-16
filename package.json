@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "npm --prefix functions ci --ignore-scripts --no-audit --no-fund && npm --prefix functions test && vite build && node scripts/check-client-secrets.mjs",
     "preview": "vite preview",
     "favicon:bust": "node scripts/bump-favicon-version.mjs"
   },

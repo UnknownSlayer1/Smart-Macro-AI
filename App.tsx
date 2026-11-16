@@ -60,11 +60,6 @@ const App: React.FC = () => {
   const [isPremiumModalOpen, setIsPremiumModalOpen] = useState(false);
   const [premiumFeatureName, setPremiumFeatureName] = useState('');
 
-  // AI Query Count State (Free Tier Limit)
-  const [aiQueryCount, setAiQueryCount] = useState(() => {
-    return parseInt(localStorage.getItem('smartmacro_ai_queries') || '0', 10);
-  });
-
   const handlePremiumGate = (featureName: string, action: () => void) => {
     if (isPremium) {
       action();
@@ -75,25 +70,8 @@ const App: React.FC = () => {
   };
 
   const handleAIAnalysisWithLimit = (scope: string) => {
-    const existingResult = aiResults[dateKey]?.[scope];
-    
-    if (!existingResult) {
-      // If it's a new query and user is not premium, check limits
-      if (!isPremium && aiQueryCount >= 3) {
-        setPremiumFeatureName('Unlimited AI Insights');
-        setIsPremiumModalOpen(true);
-        return;
-      }
-
-      // Increment query count for free users
-      if (!isPremium) {
-        const newCount = aiQueryCount + 1;
-        setAiQueryCount(newCount);
-        localStorage.setItem('smartmacro_ai_queries', newCount.toString());
-      }
-      
-      handleAIAnalysis(scope);
-    }
+    // The authenticated backend enforces the allowance across browsers and devices.
+    if (!aiResults[dateKey]?.[scope]) handleAIAnalysis(scope);
   };
 
   // AI Modal State
