@@ -1,22 +1,17 @@
-import { httpsCallable } from 'firebase/functions';
-import { functions } from '../firebase';
+import { callBackend } from './backend';
 const Type = { OBJECT: 'OBJECT', ARRAY: 'ARRAY', STRING: 'STRING', NUMBER: 'NUMBER' } as const;
 import { DiaryEntry, AIAnalysisResult, FoodItem, MicronutrientReport, NutrientData } from '../../../types';
 import { MICRONUTRIENT_CONFIG } from '../../../constants';
 import { buildBioavailabilityPrompt, parseAIResponse } from '../../domain/bioavailability/engine';
 
 type Operation = 'image' | 'diary' | 'micronutrients';
-const generateNutritionContent = httpsCallable<
-    { operation: Operation; contents: unknown; schema: unknown }, { text: string }
->(functions, 'generateNutritionContent', { timeout: 65000 });
 
 export const getClient = (operation: Operation) => ({
     models: {
         generateContent: async (request: { model: string; contents: unknown; config: { responseMimeType: string; responseSchema: unknown } }) => {
-            const response = await generateNutritionContent({
+            return callBackend<{ text: string }>('/api/gemini', {
                 operation, contents: request.contents, schema: request.config.responseSchema,
             });
-            return response.data;
         },
     },
 });

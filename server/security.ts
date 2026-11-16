@@ -1,9 +1,10 @@
 export type Operation = 'image' | 'diary' | 'micronutrients';
 export class RequestError extends Error {
-  code: 'permission-denied' | 'invalid-argument' | 'resource-exhausted';
+  code: 'permission-denied' | 'invalid-argument' | 'resource-exhausted' | 'unauthenticated' | 'unavailable' | 'already-exists';
   constructor(code: RequestError['code'], message: string) { super(message); this.code = code; }
 }
 export function requireAllowedOrigin(origin: unknown): string {
+  // Preview origins must be explicitly listed; never trust arbitrary *.vercel.app.
   const allowed = new Set([
     'https://smart-macro-ai-v1.vercel.app',
     'http://localhost:3000', 'http://localhost:5173',

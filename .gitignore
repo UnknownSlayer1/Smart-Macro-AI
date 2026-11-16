@@ -30,5 +30,7 @@ dist-ssr
 !**/.env.example
 .secret.local
 functions/lib
+.server-build
+*service-account*.json
 .vercel
 snapshot_manifest.json

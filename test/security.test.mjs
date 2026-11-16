@@ -1,6 +1,6 @@
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const { requireAllowedOrigin, validateAIRequest, nextUsage, premium } = require(process.env.SECURITY_TEST_SOURCE === 'true' ? '../src/security.ts' : '../lib/security');
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { requireAllowedOrigin, validateAIRequest, nextUsage, premium } from '../.server-build/server/security.js';
 test('only the application and explicit local origins are accepted', () => {
   assert.equal(requireAllowedOrigin('https://smart-macro-ai-v1.vercel.app'), 'https://smart-macro-ai-v1.vercel.app');
   assert.equal(requireAllowedOrigin('http://localhost:5173'), 'http://localhost:5173');

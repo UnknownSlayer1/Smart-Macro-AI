@@ -18,6 +18,7 @@ service cloud.firestore {
       }
     }
     match /_aiUsage/{uid} { allow read, write: if false; }
+    match /_checkoutUsage/{uid} { allow read, write: if false; }
     match /_stripeEvents/{eventId} { allow read, write: if false; }
   }
 }

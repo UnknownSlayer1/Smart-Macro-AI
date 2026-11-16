@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { httpsCallable } from 'firebase/functions';
-import { functions } from '../src/services/firebase';
+import { callBackend } from '../src/services/api/backend';
 
 interface CheckoutButtonProps {
   className?: string;
@@ -18,16 +17,7 @@ export const CheckoutButton: React.FC<CheckoutButtonProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const createStripeCheckoutSession = httpsCallable<
-        { returnUrl: string },
-        { id: string; url: string }
-      >(functions, 'createStripeCheckoutSession');
-
-      const response = await createStripeCheckoutSession({
-        returnUrl: window.location.origin
-      });
-
-      const { url } = response.data;
+      const { url } = await callBackend<{ id: string; url: string }>('/api/checkout', {});
 
       if (url) {
         window.location.href = url;
