@@ -115,9 +115,19 @@ export function createHandlers(deps: Dependencies = dependencies) {
         checkoutUid = session.client_reference_id;
       } else if (['customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted'].includes(event.type)) {
         subscriptionId = (event.data.object as Stripe.Subscription).id;
-      } else if (event.type === 'invoice.payment_succeeded' || event.type === 'invoice.payment_failed') {
-        const invoice = event.data.object as Stripe.Invoice;
-        subscriptionId = typeof invoice.subscription === 'string' ? invoice.subscription : invoice.subscription?.id || null;
+      } else if (event.type === 'invoice.paid' || event.type === 'invoice.payment_succeeded' || event.type === 'invoice.payment_failed') {
+        // Stripe moved the subscription reference under parent in API 2025-03-31.
+        // Webhook versions are independent of the server client's pinned API version.
+        const invoice = event.data.object as Stripe.Invoice & {
+          parent?: {
+            type?: string;
+            subscription_details?: { subscription?: string | { id: string } | null } | null;
+          } | null;
+        };
+        const reference = invoice.parent?.type === 'subscription_details'
+          ? invoice.parent.subscription_details?.subscription
+          : invoice.subscription;
+        subscriptionId = typeof reference === 'string' ? reference : reference?.id || null;
       }
       if (subscriptionId) {
         const subscription = await stripe.subscriptions.retrieve(subscriptionId);
