@@ -17,7 +17,7 @@ function request(path, body = {}, headers = {}, method = 'POST') {
 function setup(initial = {}) {
   const records = new Map(Object.entries(initial));
   let tail = Promise.resolve();
-  const calls = { provider: [], checkout: [], tokens: [] };
+  const calls = { provider: [], checkout: [], tokens: [], subscriptions: [] };
   const db = {
     collection: name => ({ doc: id => ({ path: name + '/' + id }) }),
     runTransaction: callback => {
@@ -46,7 +46,7 @@ function setup(initial = {}) {
     stripe: () => ({
       webhooks: stripe.webhooks,
       checkout: { sessions: { create: async (...args) => { calls.checkout.push(args); return { id: 'cs_test', url: 'https://checkout.stripe.com/test' }; } } },
-      subscriptions: { retrieve: async () => state.subscription },
+      subscriptions: { retrieve: async id => { calls.subscriptions.push(id); return state.subscription; } },
     }),
     fetch: async (...args) => { calls.provider.push(args); return Response.json({ candidates: [{ content: { parts: [{ text: '{"summary":"ok"}' }] } }] }); },
     now: () => 180000,
@@ -220,4 +220,51 @@ test('Firebase credentials for a different project are rejected', async () => {
     if (oldProject === undefined) delete process.env.FIREBASE_PROJECT_ID; else process.env.FIREBASE_PROJECT_ID = oldProject;
     if (oldAccount === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON; else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = oldAccount;
   }
+});
+
+for (const type of ['invoice.paid', 'invoice.payment_succeeded', 'invoice.payment_failed']) {
+  for (const expanded of [false, true]) {
+    test(type + ' resolves current invoice parent references' + (expanded ? ' when expanded' : ''), async () => {
+      const s = setup();
+      if (type === 'invoice.payment_failed') s.state.subscription.status = 'past_due';
+      const invoiceEvent = {
+        ...event('evt_invoice', 30, type),
+        data: { object: {
+          id: 'in_test',
+          parent: {
+            type: 'subscription_details',
+            subscription_details: { subscription: expanded ? { id: 'sub_test' } : 'sub_test' },
+          },
+        } },
+      };
+      assert.equal((await s.handlers.webhook(signed(invoiceEvent))).status, 200);
+      assert.deepEqual(s.calls.subscriptions, ['sub_test']);
+      assert.equal(s.records.get('users/user-1').subscriptionStatus, s.state.subscription.status);
+      assert.ok(s.records.has('_stripeEvents/evt_invoice'));
+    });
+  }
+}
+
+test('legacy invoice references still update subscriptions', async () => {
+  const s = setup();
+  const invoiceEvent = {
+    ...event('evt_legacy_invoice', 30, 'invoice.payment_succeeded'),
+    data: { object: { id: 'in_legacy', subscription: 'sub_test' } },
+  };
+  assert.equal((await s.handlers.webhook(signed(invoiceEvent))).status, 200);
+  assert.deepEqual(s.calls.subscriptions, ['sub_test']);
+  assert.equal(s.records.get('users/user-1').subscriptionStatus, 'active');
+});
+
+test('invoices without a subscription do not create entitlements', async () => {
+  const s = setup();
+  for (const parent of [null, { type: 'quote_details', quote_details: { quote: 'qt_test' } }]) {
+    const invoiceEvent = {
+      ...event('evt_unrelated_invoice', 30, 'invoice.paid'),
+      data: { object: { id: 'in_unrelated', parent } },
+    };
+    assert.equal((await s.handlers.webhook(signed(invoiceEvent))).status, 200);
+  }
+  assert.equal(s.calls.subscriptions.length, 0);
+  assert.equal(s.records.size, 0);
 });
