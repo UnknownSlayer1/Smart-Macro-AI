@@ -1,0 +1,24 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner(uid) { return request.auth != null && request.auth.uid == uid; }
+    match /users/{uid} {
+      allow read: if owner(uid);
+      allow create: if owner(uid) && request.resource.data.keys().hasOnly([
+        'email', 'firstName', 'lastName', 'createdAt', 'dailyTargets', 'diaryData'
+      ]);
+      allow update: if owner(uid) && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'email', 'firstName', 'lastName', 'createdAt', 'dailyTargets', 'diaryData'
+      ]);
+      allow delete: if false;
+      match /diary/{date} {
+        allow read, delete: if owner(uid);
+        allow create, update: if owner(uid) && request.resource.data.keys().hasOnly(['entries'])
+          && request.resource.data.entries is list && request.resource.data.entries.size() <= 1000;
+      }
+    }
+    match /_aiUsage/{uid} { allow read, write: if false; }
+    match /_checkoutUsage/{uid} { allow read, write: if false; }
+    match /_stripeEvents/{eventId} { allow read, write: if false; }
+  }
+}

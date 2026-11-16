@@ -1,24 +1,23 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { callBackend } from './backend';
+const Type = { OBJECT: 'OBJECT', ARRAY: 'ARRAY', STRING: 'STRING', NUMBER: 'NUMBER' } as const;
 import { DiaryEntry, AIAnalysisResult, FoodItem, MicronutrientReport, NutrientData } from '../../../types';
 import { MICRONUTRIENT_CONFIG } from '../../../constants';
 import { buildBioavailabilityPrompt, parseAIResponse } from '../../domain/bioavailability/engine';
 
-export const getClient = () => {
-    try {
-        const apiKey = import.meta.env.VITE_GEMINI_API_KEY;
-        if (!apiKey) {
-            console.error("VITE_GEMINI_API_KEY is not defined in your environment");
-            return null;
-        }
-        return new GoogleGenAI({ apiKey });
-    } catch (e) {
-        console.error("Failed to initialize GoogleGenAI client:", e);
-        return null;
-    }
-};
+type Operation = 'image' | 'diary' | 'micronutrients';
+
+export const getClient = (operation: Operation) => ({
+    models: {
+        generateContent: async (request: { model: string; contents: unknown; config: { responseMimeType: string; responseSchema: unknown } }) => {
+            return callBackend<{ text: string }>('/api/gemini', {
+                operation, contents: request.contents, schema: request.config.responseSchema,
+            });
+        },
+    },
+});
 
 export const analyzeFoodImage = async (base64Image: string): Promise<FoodItem | null> => {
-    const ai = getClient();
+    const ai = getClient('image');
     if (!ai) return null;
 
     try {
@@ -28,7 +27,7 @@ export const analyzeFoodImage = async (base64Image: string): Promise<FoodItem | 
             model: 'gemini-3-flash-preview',
             contents: {
                 parts: [
-                    { inlineData: { mimeType: 'image/jpeg', data: cleanBase64 } },
+                    { inlineData: { mimeType: base64Image.match(/^data:(image\/(?:jpeg|png|webp));/)?.[1] || 'image/jpeg', data: cleanBase64 } },
                     { text: `Analyze this image (Nutrition Label or Food). Return JSON matching FoodItem structure. Include micronutrient estimates if possible. Include altServings for different portion sizes with weights (e.g. "Small (100g)") if applicable.` }
                 ]
             },
@@ -74,7 +73,7 @@ export const analyzeFoodImage = async (base64Image: string): Promise<FoodItem | 
 };
 
 export const analyzeDiary = async (diary: DiaryEntry[], scope: string = 'Full Day'): Promise<AIAnalysisResult | null> => {
-    const ai = getClient();
+    const ai = getClient('diary');
     if (!ai) return null;
 
     try {
@@ -112,7 +111,7 @@ export const analyzeDiary = async (diary: DiaryEntry[], scope: string = 'Full Da
         }
         return null;
     } catch (error) {
-        return null;
+        throw error;
     }
 };
 
@@ -164,7 +163,7 @@ export const calculateMicronutrients = async (diary: DiaryEntry[]): Promise<Micr
         };
     }
 
-    const ai = getClient();
+    const ai = getClient('micronutrients');
     if (!ai) return null;
 
     const foodLogSummary = diary.map(item =>

@@ -1,33 +1,23 @@
 # Smart Macro AI
 
-Precision nutrition tracking. Log meals, track macros and micronutrients against your own targets, and get Gemini AI analysis of your day or a single meal.
+Precision nutrition tracking with a food diary, macro targets, micronutrient reports and Gemini analysis.
 
 Live app: https://smart-macro-ai-v1.vercel.app/
 
-## Features
+## Architecture
 
-- Food diary by meal: breakfast, lunch, dinner, and snacks, with add, edit, and remove, plus date navigation
-- Daily macro targets you can customize, with a nutrition summary and top food sources for each macro
-- Gemini AI analysis for a full day or a single meal, and detailed micronutrient reports
-- Accounts with Firebase Auth, and per-user diary and targets synced to Cloud Firestore, so your data follows you across devices
-- Dark mode
-- Premium: free accounts get 3 AI analyses; Premium unlocks unlimited AI insights and full micronutrient reports, with checkout via Stripe
+React, TypeScript and Vite run in the browser. Firebase Auth and Cloud Firestore store accounts and each user's data. Vercel Functions run Gemini analysis, Stripe Checkout and signed payment webhooks. Firebase Spark is supported; Firebase Functions and Blaze are not used.
 
-## Tech stack
+Private Gemini, Stripe and Firebase Admin credentials belong only in Vercel's server environment. The public Firebase web API key identifies the project and is expected in browser code. Firestore rules enforce access to each user's records and protect billing fields.
 
-- React 19, TypeScript, Vite, Tailwind CSS
-- Firebase Auth, Cloud Firestore, Cloud Functions
-- Google Gemini API for nutrition analysis
-- Stripe for Premium checkout
+## Development
 
-## Data model
+1. Install dependencies with `npm ci`.
+2. Copy `.env.example` to ignored `.env.local` and configure a development Firebase project and Stripe test credentials. Do not commit the Firebase service account JSON.
+3. Run `npx vercel dev --listen 3000` for both the frontend and API routes. `npm run dev` starts the Vite frontend only.
+4. Run `npm test` for backend type checking and tests.
+5. Run `npm run build` to test, build the frontend and scan browser output for private credentials.
 
-- `users/{uid}` holds daily targets and subscription status
-- `users/{uid}/diary/{YYYY-MM-DD}` holds that day's entries
+Free accounts receive three diary analyses. AI requests also have minute and daily usage limits, including for Premium users. Billing status comes from verified Stripe webhooks.
 
-## Run locally
-
-1. `npm install`
-2. Add your Firebase web config values and a Gemini API key to `.env.local`
-3. `npm run dev`
-4. `npm run build` for a production build
+See [DEPLOYMENT.md](DEPLOYMENT.md) for server credentials, Firestore rules, key rotation and release verification.
