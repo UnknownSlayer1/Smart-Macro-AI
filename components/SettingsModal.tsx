@@ -6,6 +6,7 @@ import { CheckoutButton } from './CheckoutButton';
 
 interface SettingsModalProps {
   isOpen: boolean;
+  isPremium: boolean;
   onClose: () => void;
   targets: DailyTargets;
   onUpdateTargets: (newTargets: DailyTargets) => void;
@@ -15,7 +16,7 @@ interface SettingsModalProps {
 
 type Tab = 'general' | 'vitamins' | 'minerals';
 
-const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, targets, onUpdateTargets, currentMacros, currentMicros }) => {
+const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, isPremium, onClose, targets, onUpdateTargets, currentMacros, currentMicros }) => {
   const [activeTab, setActiveTab] = useState<Tab>('general');
 
   // State for Macro inputs
@@ -245,16 +246,28 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose, targets,
               </div>
 
               {/* Subscription Section */}
-              <div className="mt-8 p-6 bg-gradient-to-br from-yellow-50 to-orange-50 dark:from-yellow-900/10 dark:to-orange-900/10 rounded-xl border border-yellow-200 dark:border-yellow-800/30">
-          <h3 className="text-sm font-extrabold text-yellow-900 dark:text-yellow-500 mb-2 flex items-center">
-            <svg className="w-4 h-4 mr-1.5 drop-shadow-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" /></svg>
-            Invest in Your Health
-          </h3>
-          <p className="text-xs text-yellow-800 dark:text-yellow-200/70 mb-4 font-medium leading-relaxed">
-            Stop guessing and start optimizing. Invest in your health by upgrading to SmartMacro Premium for exclusive AI insights, deep micronutrient tracking, and unlimited food logging. Don't leave your progress to chance!
-          </p>
-          <CheckoutButton className="w-full" buttonText="Subscribe Now" />
-        </div>
+              {isPremium ? (
+                <div role="status" className="mt-8 p-6 bg-emerald-50 dark:bg-emerald-900/20 rounded-xl border border-emerald-200 dark:border-emerald-800">
+                  <h3 className="text-sm font-extrabold text-emerald-800 dark:text-emerald-400 mb-2 flex items-center">
+                    <svg aria-hidden="true" className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
+                    Premium active
+                  </h3>
+                  <p className="text-xs text-emerald-800 dark:text-emerald-200/80 font-medium leading-relaxed">
+                    Your SmartMacro Premium subscription is active. Premium AI analysis and detailed micronutrient reports are unlocked.
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-8 p-6 bg-gradient-to-br from-yellow-50 to-orange-50 dark:from-yellow-900/10 dark:to-orange-900/10 rounded-xl border border-yellow-200 dark:border-yellow-800/30">
+                  <h3 className="text-sm font-extrabold text-yellow-900 dark:text-yellow-500 mb-2 flex items-center">
+                    <svg className="w-4 h-4 mr-1.5 drop-shadow-sm" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.286 6.857L21 12l-5.714 2.143L13 21l-2.286-6.857L5 12l5.714-2.143L13 3z" /></svg>
+                    Invest in Your Health
+                  </h3>
+                  <p className="text-xs text-yellow-800 dark:text-yellow-200/70 mb-4 font-medium leading-relaxed">
+                    Stop guessing and start optimizing. Invest in your health by upgrading to SmartMacro Premium for exclusive AI insights, deep micronutrient tracking, and unlimited food logging. Don't leave your progress to chance!
+                  </p>
+                  <CheckoutButton className="w-full" buttonText="Subscribe Now" />
+                </div>
+              )}
             </div>
           )}
 
