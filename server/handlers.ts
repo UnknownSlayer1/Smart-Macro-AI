@@ -7,6 +7,7 @@ export function createHandlers(deps: Dependencies = dependencies) {
   async function gemini(request: Request): Promise<Response> {
     const methodError = onlyPost(request);
     if (methodError) return methodError;
+    const startedAt = deps.now();
     try {
       const { uid } = await authorize(request, deps);
       const input = validateAIRequest(await readJSON(request, 3000000));
@@ -23,24 +24,63 @@ export function createHandlers(deps: Dependencies = dependencies) {
         transaction.set(usageRef, nextUsage(usageDoc.data() || {}, input.operation, isPremium, deps.now()));
       });
       try {
-        const response = await deps.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-          body: JSON.stringify({
-            contents: typeof input.contents === 'string' ? [{ parts: [{ text: input.contents }] }] : [input.contents],
-            generationConfig: { responseMimeType: 'application/json', responseSchema: input.schema, maxOutputTokens: 4096 },
-          }),
-          signal: AbortSignal.timeout(45000),
-        });
-        if (!response.ok) {
-          console.error('Gemini request failed', { status: response.status });
-          throw new Error('Provider request failed');
+        // Keep both attempts within the function's 60 second limit.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          let stage = 'request';
+          let providerStatus: number | undefined;
+          let finishReason: string | undefined;
+          try {
+            const remaining = 50000 - (deps.now() - startedAt);
+            if (remaining <= 0) throw new Error('Analysis deadline exceeded');
+            const response = await deps.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+              body: JSON.stringify({
+                contents: typeof input.contents === 'string' ? [{ parts: [{ text: input.contents }] }] : [input.contents],
+                generationConfig: {
+                  responseMimeType: 'application/json', responseSchema: input.schema,
+                  maxOutputTokens: attempt === 0 ? 4096 : 8192,
+                },
+              }),
+              signal: AbortSignal.timeout(Math.min(attempt === 0 ? 30000 : 50000, remaining)),
+            });
+            providerStatus = response.status;
+            stage = 'provider_http';
+            if (!response.ok) throw new Error('Provider request failed');
+            stage = 'response_json';
+            const result = await response.json() as {
+              candidates?: { finishReason?: string; content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+            };
+            const candidate = result.candidates?.[0];
+            finishReason = candidate?.finishReason;
+            stage = 'incomplete_response';
+            if (finishReason && finishReason !== 'STOP') throw new Error('Incomplete provider response');
+            const text = candidate?.content?.parts?.filter(part => !part.thought).map(part => part.text || '').join('');
+            stage = 'empty_response';
+            if (!text) throw new Error('Empty provider response');
+            stage = 'invalid_json';
+            JSON.parse(text);
+            return json({ text });
+          } catch (error) {
+            // Never log keys, prompts, food entries, or provider response bodies.
+            console.error('Gemini analysis failed', {
+              model, operation: input.operation, attempt: attempt + 1, stage, status: providerStatus,
+              finishReason: finishReason && /^[A-Z_]{1,40}$/.test(finishReason) ? finishReason : undefined,
+              errorType: error instanceof Error && ['TimeoutError', 'AbortError', 'SyntaxError'].includes(error.name) ? error.name : 'Error',
+            });
+            const retryable = stage === 'request'
+              || (stage === 'provider_http' && [429, 500, 502, 503, 504].includes(providerStatus || 0))
+              || stage === 'response_json' || stage === 'invalid_json'
+              || (stage === 'empty_response' && (!finishReason || finishReason === 'STOP'))
+              || (stage === 'incomplete_response' && finishReason === 'MAX_TOKENS');
+            if (attempt === 0 && retryable && deps.now() - startedAt < 48500) {
+              await new Promise(resolve => setTimeout(resolve, 250));
+              continue;
+            }
+            throw error;
+          }
         }
-        const result = await response.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-        const text = result.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('');
-        if (!text) throw new Error('Empty provider response');
-        JSON.parse(text);
-        return json({ text });
+        throw new Error('No complete provider response');
       } catch {
         if (usedFree) {
           await db.runTransaction(async transaction => {

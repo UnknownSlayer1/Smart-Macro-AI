@@ -268,3 +268,110 @@ test('invoices without a subscription do not create entitlements', async () => {
   assert.equal(s.calls.subscriptions.length, 0);
   assert.equal(s.records.size, 0);
 });
+
+test('live Gemini returns a complete breakfast analysis', { skip: process.env.RUN_GEMINI_SMOKE !== '1' }, async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { default: ts } = await import('typescript');
+  const source = await readFile(new URL('../src/domain/bioavailability/engine.ts', import.meta.url), 'utf8');
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
+  const { buildBioavailabilityPrompt } = await import('data:text/javascript,' + encodeURIComponent(js));
+  const s = setup({ 'users/user-1': { subscriptionStatus: 'active' } });
+  const originalSecret = s.deps.secret;
+  s.deps.secret = name => name === 'GEMINI_API_KEY' ? process.env.GEMINI_API_KEY : originalSecret(name);
+  s.deps.fetch = globalThis.fetch;
+  const input = {
+    operation: 'diary',
+    contents: buildBioavailabilityPrompt([
+      { name: 'Eggs', meal: 'Breakfast', calories: 144, protein: 12, carbs: 1, fat: 10, displayQuantity: 2, displayUnit: 'eggs' },
+      { name: 'Oatmeal', meal: 'Breakfast', calories: 150, protein: 5, carbs: 27, fat: 3, displayQuantity: 40, displayUnit: 'g' },
+    ], 'Breakfast'),
+    schema: {
+      type: 'OBJECT',
+      properties: {
+        bioavailabilityScore: { type: 'NUMBER' }, summary: { type: 'STRING' }, color: { type: 'STRING' },
+        absorptionNotes: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+          mealName: { type: 'STRING' }, impact: { type: 'STRING', enum: ['positive', 'negative', 'warning'] }, text: { type: 'STRING' },
+        }, required: ['mealName', 'impact', 'text'] } },
+      },
+      required: ['bioavailabilityScore', 'summary', 'absorptionNotes', 'color'],
+    },
+  };
+  const response = await s.handlers.gemini(request('/api/gemini', input));
+  assert.equal(response.status, 200, 'Live Gemini analysis failed; inspect sanitized provider diagnostics');
+  const result = JSON.parse((await response.json()).text);
+  assert.equal(typeof result.summary, 'string');
+  assert.equal(typeof result.bioavailabilityScore, 'number');
+  assert.ok(Array.isArray(result.absorptionNotes));
+});
+
+test('temporary Gemini failure retries once and charges one analysis', async () => {
+  const s = setup();
+  const success = s.deps.fetch;
+  let attempts = 0;
+  s.deps.fetch = async (...args) => ++attempts === 1 ? new Response('', { status: 503 }) : success(...args);
+  const response = await s.handlers.gemini(request('/api/gemini', diary));
+  assert.equal(response.status, 200);
+  assert.equal(attempts, 2);
+  assert.equal(s.records.get('_aiUsage/user-1').freeAnalyses, 1);
+  assert.equal(s.records.get('_aiUsage/user-1').minuteCount, 1);
+});
+
+test('Gemini token truncation retries with more room and excludes thought text', async () => {
+  const s = setup();
+  const configs = [];
+  s.deps.fetch = async (_url, init) => {
+    configs.push(JSON.parse(init.body).generationConfig);
+    return configs.length === 1
+      ? Response.json({ candidates: [{ finishReason: 'MAX_TOKENS', content: { parts: [{ text: '{"summary":"partial"}' }] } }] })
+      : Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [
+          { thought: true, text: 'private reasoning' }, { text: '{"summary":"complete"}' },
+        ] } }] });
+  };
+  const response = await s.handlers.gemini(request('/api/gemini', diary));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { text: '{"summary":"complete"}' });
+  assert.deepEqual(configs.map(c => c.maxOutputTokens), [4096, 8192]);
+});
+
+test('permanent Gemini failures and safety stops are not retried', async () => {
+  for (const providerResponse of [
+    () => new Response('private-provider-detail', { status: 400 }),
+    () => new Response('private-provider-detail', { status: 403 }),
+    () => Response.json({ candidates: [{ finishReason: 'SAFETY' }] }),
+  ]) {
+    const s = setup();
+    let attempts = 0;
+    s.deps.fetch = async () => { attempts++; return providerResponse(); };
+    const response = await s.handlers.gemini(request('/api/gemini', diary));
+    assert.equal(response.status, 503);
+    assert.equal(attempts, 1);
+    assert.equal(s.records.get('_aiUsage/user-1').freeAnalyses, 0);
+    assert.equal((await response.text()).includes('private-provider-detail'), false);
+  }
+});
+
+test('exhausted Gemini retries restore the free allowance once', async () => {
+  for (const providerResponse of [
+    () => new Response('', { status: 429 }),
+    () => Response.json({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '{"summary":' }] } }] }),
+  ]) {
+    const s = setup();
+    let attempts = 0;
+    s.deps.fetch = async () => { attempts++; return providerResponse(); };
+    assert.equal((await s.handlers.gemini(request('/api/gemini', diary))).status, 503);
+    assert.equal(attempts, 2);
+    assert.equal(s.records.get('_aiUsage/user-1').freeAnalyses, 0);
+    assert.equal(s.records.get('_aiUsage/user-1').minuteCount, 1);
+  }
+});
+
+test('Gemini does not retry past the shared request deadline', async () => {
+  const s = setup();
+  let now = 0;
+  let attempts = 0;
+  s.deps.now = () => now;
+  s.deps.fetch = async () => { attempts++; now = 50000; throw new DOMException('Timed out', 'TimeoutError'); };
+  assert.equal((await s.handlers.gemini(request('/api/gemini', diary))).status, 503);
+  assert.equal(attempts, 1);
+  assert.equal(s.records.get('_aiUsage/user-1').freeAnalyses, 0);
+});
