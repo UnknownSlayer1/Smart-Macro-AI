@@ -268,3 +268,38 @@ test('invoices without a subscription do not create entitlements', async () => {
   assert.equal(s.calls.subscriptions.length, 0);
   assert.equal(s.records.size, 0);
 });
+
+test('live Gemini returns a complete breakfast analysis', { skip: process.env.RUN_GEMINI_SMOKE !== '1' }, async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { default: ts } = await import('typescript');
+  const source = await readFile(new URL('../src/domain/bioavailability/engine.ts', import.meta.url), 'utf8');
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
+  const { buildBioavailabilityPrompt } = await import('data:text/javascript,' + encodeURIComponent(js));
+  const s = setup({ 'users/user-1': { subscriptionStatus: 'active' } });
+  const originalSecret = s.deps.secret;
+  s.deps.secret = name => name === 'GEMINI_API_KEY' ? process.env.GEMINI_API_KEY : originalSecret(name);
+  s.deps.fetch = globalThis.fetch;
+  const input = {
+    operation: 'diary',
+    contents: buildBioavailabilityPrompt([
+      { name: 'Eggs', meal: 'Breakfast', calories: 144, protein: 12, carbs: 1, fat: 10, displayQuantity: 2, displayUnit: 'eggs' },
+      { name: 'Oatmeal', meal: 'Breakfast', calories: 150, protein: 5, carbs: 27, fat: 3, displayQuantity: 40, displayUnit: 'g' },
+    ], 'Breakfast'),
+    schema: {
+      type: 'OBJECT',
+      properties: {
+        bioavailabilityScore: { type: 'NUMBER' }, summary: { type: 'STRING' }, color: { type: 'STRING' },
+        absorptionNotes: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+          mealName: { type: 'STRING' }, impact: { type: 'STRING', enum: ['positive', 'negative', 'warning'] }, text: { type: 'STRING' },
+        }, required: ['mealName', 'impact', 'text'] } },
+      },
+      required: ['bioavailabilityScore', 'summary', 'absorptionNotes', 'color'],
+    },
+  };
+  const response = await s.handlers.gemini(request('/api/gemini', input));
+  assert.equal(response.status, 200, 'Live Gemini analysis failed; inspect sanitized provider diagnostics');
+  const result = JSON.parse((await response.json()).text);
+  assert.equal(typeof result.summary, 'string');
+  assert.equal(typeof result.bioavailabilityScore, 'number');
+  assert.ok(Array.isArray(result.absorptionNotes));
+});
