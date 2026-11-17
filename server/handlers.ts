@@ -22,6 +22,9 @@ export function createHandlers(deps: Dependencies = dependencies) {
         usedFree = input.operation === 'diary' && !isPremium;
         transaction.set(usageRef, nextUsage(usageDoc.data() || {}, input.operation, isPremium, deps.now()));
       });
+      let stage = 'request';
+      let providerStatus: number | undefined;
+      let finishReason: string | undefined;
       try {
         const response = await deps.fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: 'POST',
@@ -32,16 +35,27 @@ export function createHandlers(deps: Dependencies = dependencies) {
           }),
           signal: AbortSignal.timeout(45000),
         });
+        providerStatus = response.status;
+        stage = 'provider_http';
         if (!response.ok) {
           console.error('Gemini request failed', { status: response.status });
           throw new Error('Provider request failed');
         }
-        const result = await response.json() as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+        stage = 'response_json';
+        const result = await response.json() as { candidates?: { finishReason?: string; content?: { parts?: { text?: string }[] } }[] };
+        finishReason = result.candidates?.[0]?.finishReason;
+        stage = 'empty_response';
         const text = result.candidates?.[0]?.content?.parts?.map(part => part.text || '').join('');
         if (!text) throw new Error('Empty provider response');
+        stage = 'invalid_json';
         JSON.parse(text);
         return json({ text });
-      } catch {
+      } catch (error) {
+        console.error('Gemini analysis failed', {
+          model, operation: input.operation, stage, status: providerStatus,
+          finishReason: finishReason && /^[A-Z_]{1,40}$/.test(finishReason) ? finishReason : undefined,
+          errorType: error instanceof Error && ['TimeoutError', 'AbortError', 'SyntaxError'].includes(error.name) ? error.name : 'Error',
+        });
         if (usedFree) {
           await db.runTransaction(async transaction => {
             const usage = (await transaction.get(usageRef)).data() || {};
