@@ -5,10 +5,16 @@ server environment. Never prefix them with `VITE_`, commit local environment
 files, or include them in browser output. Download the Stripe CLI separately
 instead of committing its executable.
 
-The project requires Node.js 22 or newer. Run `npm ci`, `npm audit` and
+The deployment uses Node.js 24.x. Run `npm ci`, `npm audit` and
 `npm run build` before deploying dependency changes. The gRPC override keeps
 Firebase's older Node transport on a patched release; review it when upgrading
 the Firebase client SDK.
+
+The scoped `jwks-rsa` override uses `jose` 5.10.0 because Firebase Admin 14's
+CommonJS dependency cannot load ESM-only `jose` 6 in Vercel's function runtime.
+See https://github.com/firebase/firebase-admin-node/issues/3181. Review this
+workaround when that upstream issue is fixed. The runtime-loading regression
+test disables Node's synchronous ESM interop to catch this startup failure.
 
 Previously committed Stripe test and webhook credentials must be revoked or
 rotated in Stripe even after they have been removed from Git. Deploy their

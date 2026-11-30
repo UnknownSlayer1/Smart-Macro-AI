@@ -26,9 +26,12 @@
     "vite": "^6.2.0"
   },
   "overrides": {
-    "@grpc/grpc-js": "1.14.7"
+    "@grpc/grpc-js": "1.14.7",
+    "jwks-rsa": {
+      "jose": "5.10.0"
+    }
   },
   "engines": {
-    "node": ">=22"
+    "node": "24.x"
   }
 }
