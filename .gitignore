@@ -34,3 +34,6 @@ functions/lib
 *service-account*.json
 .vercel
 snapshot_manifest.json
+
+# Download development tools separately; do not commit credential-bearing binaries.
+/stripe.exe
